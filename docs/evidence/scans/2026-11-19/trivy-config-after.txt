@@ -1,0 +1,24 @@
+2026-11-19T13:31:10Z	INFO	[misconfig] Misconfiguration scanning is enabled
+2026-11-19T13:31:14Z	INFO	Detected config files	num=3
+
+Report Summary
+
+┌────────────────────────────┬────────────┬───────────────────┐
+│           Target           │    Type    │ Misconfigurations │
+├────────────────────────────┼────────────┼───────────────────┤
+│ backend/Dockerfile         │ dockerfile │         0         │
+├────────────────────────────┼────────────┼───────────────────┤
+│ deploy/nginx/Dockerfile    │ dockerfile │         0         │
+├────────────────────────────┼────────────┼───────────────────┤
+│ deploy/postgres/Dockerfile │ dockerfile │         0         │
+└────────────────────────────┴────────────┴───────────────────┘
+Legend:
+- '-': Not scanned
+- '0': Clean (no security findings detected)
+
+
+📣 [34mNotices:[0m
+  - Version 0.76.2 of Trivy is now available, current version is 0.67.2
+
+To suppress version checks, run Trivy scans with the --skip-version-check flag
+

@@ -1,0 +1,6 @@
+10020	FAIL	(Anti-clickjacking Header)
+10021	FAIL	(X-Content-Type-Options Header Missing)
+10035	FAIL	(Strict-Transport-Security Header)
+10038	FAIL	(Content Security Policy Header Not Set)
+10098	IGNORE	(Cross-Domain Misconfiguration - API is same-origin only)
+90033	WARN	(Loosely Scoped Cookie)

@@ -1,0 +1,27 @@
+# /etc/fail2ban/jail.local - install with deploy/hardening/apply-hardening.sh
+# Alternative: CrowdSec (deploy/hardening/crowdsec). Run one of the two for the same log source.
+[DEFAULT]
+bantime  = 1h
+findtime = 10m
+maxretry = 5
+backend  = systemd
+banaction = ufw
+ignoreip = 127.0.0.1/8 ::1 10.8.0.0/24
+
+[sshd]
+enabled  = true
+maxretry = 3
+bantime  = 24h
+
+# Repeated failed logins / 429 floods seen in the nginx JSON access log (docker json-file driver).
+# The real client address is in the "ip" field (Cloudflare CF-Connecting-IP via nginx real_ip).
+[securelearn-auth]
+enabled  = true
+filter   = securelearn-auth
+backend  = auto
+logpath  = /var/lib/docker/containers/*/*-json.log
+maxretry = 10
+findtime = 10m
+bantime  = 2h
+# Banning on the host only matters for direct (non-tunnel) traffic; with Cloudflare, enforce the
+# same decision at the edge via the Cloudflare API (action cloudflare) or WAF custom rules.

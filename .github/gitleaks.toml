@@ -1,0 +1,13 @@
+title = "SecureLearn gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic, non-secret values used by tests and docs"
+paths = [
+  '''backend/config/settings/test\.py''',   # deterministic test-only keys (documented in the file)
+  '''docs/.*''',
+  '''\.env\.example''',
+  '''frontend/src/.*\.test\.tsx?''',      # placeholder passwords in UI tests
+]

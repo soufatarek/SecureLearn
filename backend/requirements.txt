@@ -1,0 +1,13 @@
+# Runtime dependencies (pinned). Target: Python 3.12 (Docker). Keep in sync with Dependabot.
+Django==5.2.19
+djangorestframework==3.18.3
+django-csp==4.0
+psycopg[binary]==3.3.9
+argon2-cffi==25.1.0
+cryptography==50.0.2
+nh3==0.3.8
+celery==5.7.0
+redis==8.1.0
+gunicorn==27.0.1
+pyotp==2.12.0
+webauthn==3.0.1

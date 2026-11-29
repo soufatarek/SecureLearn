@@ -1,0 +1,16 @@
+# Reviewed Trivy exceptions, each scoped to the file it applies to (never global).
+# Trivy only reads this YAML format when it is passed explicitly:
+#   trivy config --ignorefile .trivyignore.yaml ...     (CI sets TRIVY_IGNOREFILE on the config step)
+# A plain-text .trivyignore would suppress an ID in every file, so it is deliberately not used.
+misconfigurations:
+  - id: AVD-DS-0002
+    paths:
+      - deploy/postgres/Dockerfile
+    statement: >-
+      No non-root USER in the postgres image, by design. entrypoint-tls.sh must start as root to
+      install the TLS key from Docker secrets with mode 0600 and postgres ownership; the official
+      docker-entrypoint.sh then drops to the postgres user via /usr/local/bin/gosu (setpriv wrapper).
+      Compose limits the root phase to CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID with
+      no-new-privileges. Inline "# trivy:ignore" does not work for this file-level check (no source
+      line). backend/ and deploy/nginx/ Dockerfiles must still end in a non-root USER and are not
+      covered by this entry.

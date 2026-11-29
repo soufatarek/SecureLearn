@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly SecureLearn backup at 02:15
+
+[Timer]
+OnCalendar=*-*-* 02:15:00
+RandomizedDelaySec=300
+Persistent=true
+
+[Install]
+WantedBy=timers.target

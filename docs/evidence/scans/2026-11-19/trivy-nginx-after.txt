@@ -1,0 +1,26 @@
+2026-11-19T13:28:42Z	INFO	[vuln] Vulnerability scanning is enabled
+2026-11-19T13:28:42Z	INFO	[secret] Secret scanning is enabled
+2026-11-19T13:28:42Z	INFO	[secret] If your scanning is slow, please try '--scanners vuln' to disable secret scanning
+2026-11-19T13:28:42Z	INFO	[secret] Please see https://trivy.dev/v0.67/docs/scanner/secret#recommendation for faster secret detection
+2026-11-19T13:28:42Z	INFO	Detected OS	family="alpine" version="3.23.3"
+2026-11-19T13:28:42Z	WARN	This OS version is not on the EOL list	family="alpine" version="3.23"
+2026-11-19T13:28:42Z	INFO	[alpine] Detecting vulnerabilities...	os_version="3.23" repository="3.23" pkg_num=31
+2026-11-19T13:28:42Z	INFO	Number of language-specific files	num=0
+
+📣 [34mNotices:[0m
+  - Version 0.76.2 of Trivy is now available, current version is 0.67.2
+
+To suppress version checks, run Trivy scans with the --skip-version-check flag
+
+
+Report Summary
+
+┌──────────────────────────────────────┬────────┬─────────────────┬─────────┐
+│                Target                │  Type  │ Vulnerabilities │ Secrets │
+├──────────────────────────────────────┼────────┼─────────────────┼─────────┤
+│ securelearn-nginx:ci (alpine 3.23.3) │ alpine │        0        │    -    │
+└──────────────────────────────────────┴────────┴─────────────────┴─────────┘
+Legend:
+- '-': Not scanned
+- '0': Clean (no security findings detected)
+

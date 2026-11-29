@@ -1,0 +1,267 @@
+name: CI
+
+# Every job below must pass before merge: mark the single job "CI gate" as the required status
+# check in the branch protection rule (Settings > Branches > main > Require status checks).
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1"   # weekly: new advisories against unchanged code
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "22"
+
+jobs:
+  backend-tests:
+    name: Backend tests (PostgreSQL 16)
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-throwaway
+          POSTGRES_DB: securelearn
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 3s --health-retries 20
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.test
+      DB_HOST: 127.0.0.1
+      DB_NAME: securelearn
+      DB_USER: postgres
+      DB_PASSWORD: ci-only-throwaway
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Create the runtime roles the RLS/privilege tests SET ROLE to
+        run: |
+          PGPASSWORD=ci-only-throwaway psql -h 127.0.0.1 -U postgres -d securelearn -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE lms_app NOSUPERUSER NOCREATEROLE NOCREATEDB NOBYPASSRLS;
+          CREATE ROLE lms_readonly NOSUPERUSER NOBYPASSRLS;
+          CREATE ROLE lms_audit NOSUPERUSER NOBYPASSRLS;
+          SQL
+      - run: python -m pytest -p no:cacheprovider -q
+      - name: Django deployment checks
+        run: python manage.py check
+      - name: Migrations are in sync with models
+        run: python manage.py makemigrations --check --dry-run
+
+  backend-sqlite:
+    name: Backend tests (SQLite)
+    runs-on: ubuntu-24.04
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.test
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -p no:cacheprovider -q
+
+  frontend:
+    name: Frontend lint, test, build
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  bandit:
+    name: Bandit (Python SAST)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install bandit==1.8.*
+      # -ll: fail on MEDIUM and HIGH severity findings. Tests are excluded (asserts, test keys).
+      - run: bandit -r backend/apps backend/config -x '*/tests/*,*/migrations/*' -ll -f txt
+
+  semgrep:
+    name: Semgrep (SAST + project rules)
+    runs-on: ubuntu-24.04
+    container:
+      image: semgrep/semgrep:1.186.0  # pinned; bump via Dependabot/Renovate
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # Project rules: no raw SQL / .raw() / .extra() / cursor outside apps/core and migrations,
+      # no mark_safe, no dangerouslySetInnerHTML, no web storage.
+      - name: Project rules (offline, blocking)
+        # Scan from the repo root: rule path filters are matched against repo-relative paths.
+        run: semgrep scan --error --metrics=off --config .github/semgrep/securelearn.yml .
+      - name: Community rulesets (blocking)
+        run: >-
+          semgrep scan --error --metrics=off
+          --config p/python --config p/django --config p/typescript --config p/react
+          --config p/owasp-top-ten --exclude backend/.venv --exclude '**/tests/**' backend frontend/src
+
+  pip-audit:
+    name: pip-audit (Python dependencies)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install pip-audit
+      - run: pip-audit -r backend/requirements.txt --strict
+
+  npm-audit:
+    name: npm audit (JS dependencies)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: npm audit --audit-level=high
+        working-directory: frontend
+
+  gitleaks:
+    name: Gitleaks (secret scan)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .github/gitleaks.toml
+
+  trivy:
+    name: Trivy (images + IaC)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build images
+        run: |
+          docker build -t securelearn-backend:ci backend
+          docker build -t securelearn-nginx:ci -f deploy/nginx/Dockerfile .
+          docker build -t securelearn-postgres:ci -f deploy/postgres/Dockerfile .
+      - name: Scan backend image
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
+        with:
+          image-ref: securelearn-backend:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          vuln-type: os,library
+      - name: Scan nginx image
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
+        with:
+          image-ref: securelearn-nginx:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Scan postgres image
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
+        with:
+          image-ref: securelearn-postgres:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: IaC / Dockerfile / compose misconfiguration scan
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
+        env:
+          # Path-scoped YAML exceptions. Not via the `trivyignores` input: the action concatenates
+          # those into ./trivyignores (no .yaml suffix), which Trivy would parse as the plain format.
+          TRIVY_IGNOREFILE: .trivyignore.yaml
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          skip-dirs: backend/.venv,frontend/node_modules
+
+  zap-baseline:
+    name: OWASP ZAP baseline (compose stack)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Start the stack
+        run: |
+          sh deploy/scripts/init-secrets.sh
+          docker compose up -d --build
+          # (--wait is not used: the one-shot migrate/pgaudit-grants services exit by design)
+          for i in $(seq 1 60); do
+            curl -skf https://127.0.0.1:8443/api/v1/health/ >/dev/null && break
+            sleep 5
+          done
+          curl -skf https://127.0.0.1:8443/api/v1/health/
+          docker compose ps
+      - name: ZAP baseline scan
+        run: |
+          mkdir -p zap-out && chmod 777 zap-out
+          cp .github/zap/rules.tsv zap-out/rules.tsv
+          set +e
+          docker run --rm --network host -v "$PWD/zap-out:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable zap-baseline.py \
+            -t https://127.0.0.1:8443 -c rules.tsv -r zap-report.html -J zap-report.json -j \
+            -z "-config connection.sslAcceptAll=true"
+          rc=$?
+          echo "zap exit code: $rc"
+          # 0 = clean, 2 = warnings only (tracked in the report), 1 = at least one FAIL rule: block merge.
+          [ "$rc" -ne 1 ]
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: zap-report
+          path: zap-out/zap-report.*
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose logs --tail=200
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
+
+  ci-gate:
+    name: CI gate
+    if: always()
+    needs: [backend-tests, backend-sqlite, frontend, bandit, semgrep, pip-audit, npm-audit, gitleaks, trivy, zap-baseline]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fail unless every job succeeded
+        run: |
+          echo '${{ toJSON(needs) }}' | grep -q '"result": "\(failure\|cancelled\|skipped\)"' && exit 1 || exit 0

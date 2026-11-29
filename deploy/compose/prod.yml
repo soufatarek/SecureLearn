@@ -1,0 +1,67 @@
+# Production overlay:
+#   docker compose -f docker-compose.yml -f deploy/compose/prod.yml --profile waf --profile edge up -d
+# - nginx and the WAF are no longer published: the only way in is
+#   Cloudflare -> cloudflared -> waf -> nginx (a local client could otherwise spoof CF-Connecting-IP).
+# - the WAF verifies nginx's certificate (mount the Origin CA and set PROXY_SSL_CA_CERT_FILE).
+# - the Turnstile site key and expected hostnames have no default here, so the local test values
+#   are not inherited and Cloudflare's always-pass test secret fails the hostname check.
+# - the local-only test-configuration flag is forced off, so production settings refuse test values.
+x-turnstile-required: &turnstile-required
+  TURNSTILE_SITE_KEY: "${TURNSTILE_SITE_KEY:?set the real Turnstile site key}"
+  TURNSTILE_EXPECTED_HOSTNAMES: "${TURNSTILE_EXPECTED_HOSTNAMES:?set the public LMS hostname(s)}"
+  TURNSTILE_ALLOW_TEST_CONFIG: "false"
+  EMAIL_USE_TLS: "true"           # never send mail in clear text in production
+
+services:
+  migrate:
+    environment: *turnstile-required
+  backend:
+    environment: *turnstile-required
+  worker:
+    environment: *turnstile-required
+  nginx:
+    ports: !reset []
+    # Not on "edge": only the WAF can reach nginx, so a changed tunnel ingress cannot skip ModSecurity.
+    networks: !override
+      origin:
+        ipv4_address: 172.31.252.4
+        aliases: [origin.securelearn.online]   # name the WAF verifies against the Origin CA cert
+      app: {ipv4_address: 172.31.251.4}
+    environment:
+      TURNSTILE_SITE_KEY: "${TURNSTILE_SITE_KEY:?set the real Turnstile site key}"
+  waf:
+    ports: !reset []
+    environment:
+      PROXY_SSL_VERIFY: "on"
+      # Verified hop to nginx: the name must be covered by the Origin CA cert (*.securelearn.online), so nginx
+      # carries that name as an edge-network alias (below) and the WAF trusts only Cloudflare's Origin CA root.
+      BACKEND: https://origin.securelearn.online:8443
+      PROXY_SSL_CA_CERT_FILE: /etc/nginx/origin-ca/cloudflare-origin-ca-rsa-root.pem
+      # cloudflared -> waf: the WAF presents the same Origin CA cert; the tunnel ingress verifies it
+      # (originServerName securelearn.online; cloudflared trusts Cloudflare's Origin CA by default).
+      SSL_CERT_FILE: /etc/nginx/origin-tls/origin.crt
+      SSL_CERT_KEY_FILE: /etc/nginx/origin-tls/origin.key
+    networks:
+      edge: {ipv4_address: 172.31.250.3}
+      origin: {ipv4_address: 172.31.252.3}
+    extra_hosts: ["origin.securelearn.online:172.31.252.4"]   # never resolve the internal name via public DNS
+    volumes:
+      - ./deploy/waf/cloudflare-origin-ca-rsa-root.pem:/etc/nginx/origin-ca/cloudflare-origin-ca-rsa-root.pem:ro
+      - type: bind
+        source: ./secrets/tls/origin.crt
+        target: /etc/nginx/origin-tls/origin.crt
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./secrets/tls/origin.key
+        target: /etc/nginx/origin-tls/origin.key
+        read_only: true
+        bind: {create_host_path: false}
+
+networks:
+  origin:                      # waf <-> nginx only; internal (no internet route)
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.252.0/24
+          ip_range: 172.31.252.128/25

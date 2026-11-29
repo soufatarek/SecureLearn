@@ -1,0 +1,19 @@
+[project]
+name = "securelearn-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+description = "SecureLearn LMS API (Django 5.2 LTS + DRF)"
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings.test"
+python_files = ["test_*.py"]
+testpaths = ["apps"]
+addopts = "-ra --strict-markers"
+markers = ["postgres: needs PostgreSQL (skipped on SQLite)"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.bandit]
+exclude_dirs = [".venv", "*/tests/*"]

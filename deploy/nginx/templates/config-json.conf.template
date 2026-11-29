@@ -1,0 +1,9 @@
+# Rendered at container start by the nginx image's envsubst step into /etc/nginx/rendered/.
+# Public, non-secret runtime config for the SPA (Turnstile SITE key only; the secret key stays
+# server-side in Django). Served as JSON so the CSP needs no inline script.
+location = /turnstile-site-key {
+    include /etc/nginx/snippets/security-headers.conf;
+    default_type application/json;
+    add_header Cache-Control "no-cache" always;
+    return 200 '{"turnstile_site_key":"${TURNSTILE_SITE_KEY}"}';
+}

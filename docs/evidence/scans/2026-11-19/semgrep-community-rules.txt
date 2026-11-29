@@ -1,0 +1,44 @@
+               
+               
+┌─────────────┐
+│ Scan Status │
+└─────────────┘
+  Scanning 390 files tracked by git with 568 Code rules:
+                                                                                                                        
+  Language      Rules   Files          Origin      Rules                                                                
+ ─────────────────────────────        ───────────────────                                                               
+  <multilang>       7     390          Community     568                                                                
+  python          151     152                                                                                           
+  ts               74      84                                                                                           
+  dockerfile        4       1                                                                                           
+                                                                                                                        
+                  
+                  
+┌────────────────┐
+│ 1 Code Finding │
+└────────────────┘
+                                       
+    backend/apps/accounts/validators.py
+    ❯❱ python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1
+          ❰❰ Blocking ❱❱
+          Detected SHA1 hash algorithm which is considered insecure. SHA1 is not collision resistant and is
+          therefore not suitable as a cryptographic signature. Use SHA256 or SHA3 instead.                 
+          Details: https://sg.run/ydYx                                                                     
+                                                                                                           
+           ▶▶┆ Autofix ▶ hashlib.sha256(password.encode("utf-8"), usedforsecurity=False)
+           43┆ digest = hashlib.sha1(password.encode("utf-8"), usedforsecurity=False).hexdigest().upper()
+
+                
+                
+┌──────────────┐
+│ Scan Summary │
+└──────────────┘
+✅ Scan completed successfully.
+ • Findings: 1 (1 blocking)
+ • Rules run: 236
+ • Targets scanned: 390
+ • Parsed lines: ~100.0%
+ • Scan skipped: 
+   ◦ Files matching .semgrepignore patterns: 52
+ • For a detailed list of skipped files and lines, run semgrep with the --verbose flag
+Ran 236 rules on 390 files: 1 finding.

@@ -1,0 +1,9 @@
+[Unit]
+Description=SecureLearn WAL shipping (encrypt + replicate)
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/securelearn/deploy/backup/wal-ship.sh
+NoNewPrivileges=yes
+PrivateTmp=yes

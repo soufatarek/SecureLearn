@@ -1,0 +1,773 @@
+# SecureLearn LMS — Implementation Specification (Milestone 2)
+
+Source of truth for requirements: `docs/milestone1-design.txt`. This spec turns that design into
+an implementable plan, records every decision or deviation, and splits the remaining work into
+independent work packages (section 11). Builders follow this file; when it is silent, the design
+document wins; when both are silent, ask (report `ESCALATE:`), do not guess.
+
+---------------------------------------------------------------------------------------------------
+
+## 0. Status of the foundation (already built and tested)
+
+| Area | State |
+|---|---|
+| Django 5.2 LTS project, settings split base/dev/prod/test | done |
+| All 31 design tables + 2 extension tables, constraints, migrations | done |
+| AES-256-GCM encrypted fields with KeyProvider | done |
+| Scoped RBAC core, DRF permission class, queryset scoping, catalogue seed | done |
+| Hash-chained, insert-only audit log + helper | done |
+| HTML sanitiser + sanitised model field | done |
+| Postgres RLS (submissions, quiz_attempts, messages) + GUC middleware | done |
+| Insert-only triggers (audit_logs, grade_history), DB roles and grants | done |
+| Session registry, 30 min idle / 12 h absolute timeouts, revocation | done |
+| JSON logging with redaction, request IDs, generic errors | done |
+| Docker: postgres 16, redis 7, migrate, backend (gunicorn), worker (celery), nginx | done |
+| React 18 + TS + Vite + Tailwind v4 shell, API client, auth context, guards | done |
+| Feature endpoints and pages | **work packages WP1–WP7** |
+
+How to run everything is in section 12.
+
+---------------------------------------------------------------------------------------------------
+
+## 1. Decisions and deviations from Milestone 1
+
+Each item is deliberate. Do not "fix" these back without an architect decision.
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | **Django 5.2.x LTS** (not 6.x), DRF 3.16, Python 3.12 in Docker. | Design says Django 5; 5.2 is the LTS with security support to 2028. |
+| D2 | **No django-allauth / django-otp.** TOTP via `pyotp`, passkeys via `webauthn` (py_webauthn), both against our own `mfa_factors` table. | allauth and django-otp bring their own tables that duplicate `mfa_factors`, `sessions` and `password_resets`; the design's schema is authoritative. Both libraries are audited implementations, so there is still no custom crypto. Entra ID SSO stays optional/out of scope. |
+| D3 | **Session model**: Django cookie session (cache backend, Redis in prod). The `sessions` table is the server-side registry; `refresh_token_hash` = SHA-256 of the Django session key. | Design asks for cookie sessions with no token in the browser. The registry gives "see and end your sessions" and revocation even though session data lives in Redis. "Refresh token rotation" maps to session-key rotation on login and privilege change. |
+| D4 | `user_roles.scope_type = COURSE` → `scope_id` is a **course_offerings.id** (one course in one term/section). | Grants for TAs expire at end of term; an offering is the unit instructors teach. |
+| D5 | Authorisation comes **only** from `user_roles`. `enrolments.role_in_course = INSTRUCTOR` is a roster mirror created together with the COURSE grant by the instructor-assignment service. | One source of truth for privileges. |
+| D6 | Students hold one STUDENT grant at UNIVERSITY scope; their reach is narrowed by the `_own` / `_enrolled` permission suffixes (section 5). Alumni keep the grant; with no ACTIVE enrolments they are read-only by construction. | Matches "own records only; read-only after graduation". |
+| D7 | Extension tables beyond the 31: **E1 `grade_change_requests`** (appeals + the "audited request" needed to change a PUBLISHED grade), **E2 `data_subject_requests`** (GDPR rights). Extension columns: **E3 `questions.options`** (JSONB, MCQ choices), **E4 `quiz_attempts.submitted_at`**. | The design lists appeals, audited grade-change requests and data-subject requests as functions but has no table for them; E3/E4 are needed to show MCQ choices and to know when an attempt is final. Total tables: 33. |
+| D8 | Enum and short identifier columns are `VARCHAR(n)` + DB `CHECK (col IN (...))`; free text is `TEXT`. Email is `VARCHAR(254)` unique + case-insensitive unique index. | Bounded input; DB-enforced enums. |
+| D9 | `announcements.offering_id` is **nullable**: NULL = university-wide public announcement. | Design: public announcements need no account. |
+| D10 | `grades.assessment_type ∈ {ASSIGNMENT, QUIZ, FINAL}`; `assessment_id` → assignments.id / quizzes.id / course_offerings.id respectively. FINAL = overall course mark used by transcripts. | Transcripts need a course result. |
+| D11 | Value sets not given in the design: enrolments.status `ACTIVE/WITHDRAWN/COMPLETED`; programmes.level `UNDERGRADUATE/POSTGRADUATE`; consents.purpose `PRIVACY_NOTICE/EMAIL_NOTIFICATIONS/ANALYTICS/RESEARCH`; one quiz attempt per student; one submission row per student per assignment (resubmission overwrites until deadline). | Needed for constraints. |
+| D12 | `questions.answer_key_enc` is **write-only for every role**, including staff (GET returns `has_answer_key`). | Design: "answer key never sent to the browser". |
+| D13 | No Django admin site, no `is_superuser`/`is_staff`. Bootstrap admin via `manage.py bootstrap_sysadmin`. SYSADMIN grants are refused by the API; a second SYSADMIN is created only by the two-person management command `grant_sysadmin` (WP2). | Attack surface; two-person rule for break-glass. |
+| D14 | Vault, Cloudflare Tunnel, ModSecurity/CRS, pgAudit, Wazuh, Loki, WireGuard are represented as config stubs and docs (WP7), not deployed. Secrets are read through a Vault-ready interface (`apps/core/secrets.py`): Docker secret file → env var → (Vault provider stub). Production path: Vault Agent renders files into `/run/secrets`. | Coursework scope. |
+| D15 | Postgres RLS uses a per-request GUC `app.current_user_id`. Defence in depth against app-logic bugs (IDOR), **not** against SQL injection (an injected statement could set the GUC); SQLi is handled by ORM-only access. | Honest threat model. |
+| D16 | CSRF cookie is **HttpOnly**; the SPA gets the token from `GET /api/v1/csrf/` and keeps it in memory. | Stricter than Django's default readable cookie. |
+| D17 | HIBP check fails **open** (logged as `hibp.unavailable`) if the API is unreachable. | Availability; other validators still apply. |
+| D18 | Login CAPTCHA **fails closed in production**: `config/settings/prod.py` raises `ImproperlyConfigured` when `TURNSTILE_SECRET_KEY` or `TURNSTILE_EXPECTED_HOSTNAMES` is missing. A token counts only if siteverify returns `success: true` and one of those hostnames, so Cloudflare's always-pass test secret (hostname `example.com`) cannot satisfy a production list. The only way to run without CAPTCHA is the explicit opt-out `TURNSTILE_DISABLED=true`, which is logged at every process start (`config.turnstile_disabled`) and flagged by `check --deploy` (`securelearn.W001`; a missing secret without opt-out is `securelearn.E001`). Code uses the derived `settings.TURNSTILE_ENABLED`. Dev/test need no secret. | A missing secret must never silently remove a brute-force control (verifier finding on WP1). |
+| D19 | **Rubrics** (extension E5): `assignments.rubric` JSONB `[{"criterion", "max_points"}]` (1-20 criteria, points sum to `max_score`) and `grades.rubric_scores` JSONB (one value per criterion). With rubric scores the server derives `score` = sum (a given `score` must match). Rubric and `max_score` are frozen once any grade exists for the assignment (409). An approved change request replaces the score and clears `rubric_scores` (history keeps both). | Design lists rubrics; JSONB on existing tables keeps the schema and the grade workflow unchanged (no new tables). |
+| D20 | **No action on your own record**: nobody may enter, edit, submit, approve, return, publish, request a correction for, or decide a change to a grade on their own enrolment, mark their own quiz attempt or record their own attendance (403 `sod_violation`, audited). `/rbac/grants/` refuses a COURSE INSTRUCTOR grant to a student of that offering and maintains the INSTRUCTOR roster mirror (D5) on grant and revoke, exactly like `/academics/offerings/{id}/instructors/`. | Cross-package review: a person can be student and staff at once (design: PhD student who teaches; DEPARTMENT-scope coordinators); the grader!=approver CHECK alone does not stop self-grading. |
+| D21 | **Every 403 is audited exactly once.** `audit.services.record(outcome=DENIED, request=...)` marks the request; the global exception handler audits any unmarked 403 as `authz.denied.exception` (e.g. create-time `rbac.services.require()` refusals). Django `ValidationError` maps to 400 `validation_error`; `IntegrityError` (concurrent duplicate, constraint race) maps to 409 `conflict` with no constraint details in the response. | Design: permission denials must be logged; no 500s for client errors. |
+| D22 | **Audit-chain anchoring**: `manage.py anchor_audit_chain` emits an HMAC-signed head `{last_id, last_hash, rows, ts, signature}` (key `AUDIT_ANCHOR_KEY`, falls back to `SECRET_KEY`) as security event `audit.anchor` to the SIEM; `verify_audit_chain --anchor <json|file>` proves the anchored head row still exists unchanged and no rows up to it were removed. Runs automatically every hour via the Celery task `audit.anchor_audit_chain` (embedded beat in the worker container); the manage.py command remains for manual runs. | The hash chain alone cannot detect deletion of the newest rows (tail truncation). |
+| D23 | **CI supply chain and SAST gates actually gate**: GitHub Actions pinned to commit SHAs (tag as trailing comment, kept current by Dependabot), `semgrep/semgrep` pinned to a version, project Semgrep rules use unanchored `**/` file globs and are run from the repo root (`semgrep scan ... .`). Reviewed exceptions use inline `# nosemgrep -- <reason>` comments, never whole-file excludes. `pip-audit -r backend/requirements.txt --strict` must exit 0. | Review found the project rules scanned 0 files in CI (include patterns are matched relative to each explicit target), the Trivy action tag `0.28.0` did not exist (`v0.28.0`), and pip-audit was invoked with an invalid flag, so three gates were silently broken. |
+| D24 | **One third-party script: Cloudflare Turnstile.** This deviates from the Milestone 1 design statement that production builds ship no third-party scripts; the same design requires a Turnstile CAPTCHA after 3 failed logins. `api.js` is not in the bundle: `features/auth/turnstile.ts` loads it from `https://challenges.cloudflare.com` only after the server answers `captcha_required`, and the CSP admits that origin in `script-src` and `frame-src` only. **Accepted risk:** the script runs in the first-party page that holds the password field, stays loaded until a full page reload, and cannot carry SRI because Cloudflare redirects it to a changing versioned build. | Production traffic already passes through Cloudflare (TLS, WAF, Tunnel), so no new party is trusted. The widget is not the control: the server verdict is (`success` exactly true and an expected hostname, D18). |
+| D25 | **No staff permission on an offering you study in** (all roles, all scopes): a user with an ACTIVE STUDENT enrolment in an offering holds no staff permission on that offering, even through a DEPARTMENT, FACULTY or UNIVERSITY grant (instructor-coordinator, HoD, dean, registrar, auditor, sysadmin alike). A *staff permission* is any code the STUDENT role does not hold in `catalogue.py` (so every `_own`/`_enrolled` code and `message.send` are unaffected). Enforced centrally in `rbac.services`: `matching_roles` returns no roles when the target's offering is one the user studies in, and `scope_q` ANDs `NOT offering IN (studied offerings)` onto every staff code's Q for models with an offering path (rows with a NULL offering, e.g. public announcements, are not excluded). Reads 404 like any out-of-scope row; the user keeps the student view (own attendance, published modules, own appeals). Staff writes that miss only because of this rule answer 403 `sod_violation`, audited with the action name (`rbac.services.blocked_by_student_rule`). The studied-offering ids are cached on the user per request. | Cross-package review: D20 only stopped actions on one's *own* record; a DEPARTMENT-scope instructor enrolled in a department offering could still read classmates' attendance, appeals and unpublished content, mark classmates, request corrections to their grades and moderate their posts. Blocking it in the two RBAC decision points covers every present and future endpoint instead of per-view guards. **Known effect:** a registrar who studies in an offering does not see that offering in transcripts/certificates they generate for others; another registrar must. |
+
+---------------------------------------------------------------------------------------------------
+
+## 2. Repository layout
+
+```
+securelearn/
+├── docker-compose.yml            # postgres, redis, migrate, backend, worker, nginx, test (profile)
+├── .env.example                  # non-secret overrides only
+├── secrets/                      # git-ignored; generated by deploy/scripts/init-secrets.sh
+├── deploy/
+│   ├── nginx/{Dockerfile,nginx.conf,security-headers.conf,spa-csp.conf,proxy-api.conf}
+│   ├── postgres/init/01-roles.sh # lms_migrate / lms_app / lms_readonly / lms_audit
+│   └── scripts/init-secrets.sh
+├── docs/{milestone1-design.txt, SPEC.md}
+├── backend/
+│   ├── manage.py  pyproject.toml  requirements.txt  requirements-dev.txt
+│   ├── Dockerfile  gunicorn.conf.py  conftest.py
+│   ├── config/{settings/{base,dev,prod,test}.py, urls.py, celery.py, wsgi.py, asgi.py}
+│   └── apps/
+│       ├── core/            # shared security foundation (FROZEN)
+│       ├── accounts/        # identity tables; WP1 adds the auth API
+│       ├── rbac/            # roles/permissions/grants + RBAC core; WP2 adds the grants API
+│       ├── administration/  # no models; WP2 user management
+│       ├── academics/       # WP3
+│       ├── delivery/        # WP4
+│       ├── assessment/      # WP5
+│       ├── records/         # no models; WP6 transcripts, certificates, reports, exports
+│       ├── privacy/         # data_subject_requests; WP6
+│       └── audit/           # audit_logs + writer (FROZEN); WP6 adds the viewer API
+└── frontend/
+    ├── package.json  vite.config.ts  tsconfig.json  eslint.config.js  index.html
+    └── src/
+        ├── main.tsx  index.css
+        ├── app/       # router, guards, shell, feature registry (FROZEN)
+        ├── auth/      # AuthContext (FROZEN)
+        ├── lib/       # api client, shared types, useApiGet (FROZEN)
+        ├── components/# SafeHtml, VideoEmbed, ui kit (FROZEN)
+        ├── pages/     # Home, Dashboard, NotFound, Forbidden (FROZEN)
+        ├── test/      # setup + foundation tests
+        └── features/<auth|admin|academics|delivery|assessment|records|privacy|audit>/
+            └── routes.tsx  # each feature's registration point
+```
+
+---------------------------------------------------------------------------------------------------
+
+## 3. Runtime architecture
+
+Request path: Browser → (prod: Cloudflare WAF → Tunnel) → **nginx** (TLS, headers, CSP, rate limits,
+1 MB cap, SPA static files) → **gunicorn/Django** → PostgreSQL 16 / Redis 7. Celery worker for
+email, exports and similarity checks.
+
+Docker networks: `edge` (published, nginx only), `app` (internal: nginx↔backend), `data`
+(internal, no internet route: backend/worker/migrate↔postgres/redis), `egress` (backend/worker
+outbound for HIBP, SMTP, Turnstile; restrict with a host egress allow-list, WP7). No DB/Redis port
+is published. Containers are non-root, `read_only`, `cap_drop: ALL`, `no-new-privileges`.
+
+Database roles (created by `deploy/postgres/init/01-roles.sh`):
+
+| Role | Used by | Rights |
+|---|---|---|
+| `postgres` | nobody at runtime (test profile only) | superuser |
+| `lms_migrate` | one-shot `migrate` service | owns schema; DDL |
+| `lms_app` | backend, worker | DML only, NOBYPASSRLS; no UPDATE/DELETE/TRUNCATE on `audit_logs`, `grade_history` |
+| `lms_readonly` | reporting/QA | SELECT |
+| `lms_audit` | auditors' tooling | SELECT on `audit_logs` |
+
+Django middleware order (`config/settings/base.py`) — do not reorder:
+
+1. `core.RequestIDMiddleware` – request ID (reuses nginx `X-Request-ID` if well-formed), client IP
+2. `core.BodySizeLimitMiddleware` – 413 above 1 MB
+3. `audit.services.AuditFlushMiddleware` – writes buffered DENIED/ERROR audit rows after the view transaction
+4. Django `SecurityMiddleware`, `csp.CSPMiddleware`, `core.SecurityHeadersMiddleware` (Permissions-Policy, `Cache-Control: no-store` on /api)
+5. Sessions, Common, CSRF, Authentication
+6. `accounts.SessionPolicyMiddleware` – rejects sessions not in the registry, revoked, expired, older than 12 h, or of non-ACTIVE users
+7. `core.DatabaseUserContextMiddleware` – sets log context and the RLS GUC; clears it afterwards
+8. Clickjacking
+
+---------------------------------------------------------------------------------------------------
+
+## 4. Security controls → implementation map
+
+| Design control | Where |
+|---|---|
+| Argon2id, ≥12 chars, common/numeric/similarity, HIBP, max 256 | `settings.PASSWORD_HASHERS`, `AUTH_PASSWORD_VALIDATORS`, `apps/accounts/validators.py` |
+| Cookies HttpOnly, Secure, SameSite=Strict, `__Host-` prefix | `settings/base.py`, `settings/prod.py` |
+| CSRF on every write incl. anonymous (login CSRF) | `apps/core/authentication.py` (`StrictSessionAuthentication`) |
+| 30 min idle, 12 h absolute, revocation, new session ID per login | `SESSION_COOKIE_AGE`, `SessionPolicyMiddleware`, `services/sessions.start_session` |
+| Deny by default, scoped RBAC, object-level checks | `apps/rbac/{services,permissions}.py` |
+| Staff must use MFA | `ScopedPermission` (always) and `IsActiveUser` (except views marked `mfa_enrolment_allowed`, see 8.1) raise `mfa_required` (setting `MFA_REQUIRED_FOR_STAFF`) |
+| SoD: grader ≠ approver; no self-grant; no action on own record (D20) | DB CHECKs `grades_approver_not_grader`, `user_roles_granted_by_not_self`; `rbac.services.grant_role`; `assessment.services.grading.forbid_own_record` |
+| AES-256-GCM column encryption, key rotation | `apps/core/crypto.py`, `apps/core/fields.py` |
+| HTML sanitised on write; DOMPurify on render; no `dangerouslySetInnerHTML` | `apps/core/sanitiser.py`, `SanitisedHTMLField`, `frontend/src/components/SafeHtml.tsx`, `eslint.config.js` |
+| RLS on submissions, quiz_attempts, messages | `apps/core/migrations/0001_postgres_security.py`, `apps/core/db.py` |
+| Insert-only, SHA-256 hash-chained audit log; signed head anchors (D22) | `apps/audit/{models,services}.py`, trigger in core migration, `anchor_audit_chain` |
+| Insert-only grade_history | `InsertOnlyModelMixin` + trigger |
+| JSON-only API, 1 MB cap, 100 req/min/user | DRF settings, `BodySizeLimitMiddleware`, nginx `client_max_body_size` |
+| Login CAPTCHA after 3 failures, fail-closed config, hostname-bound tokens (D18) | `TURNSTILE_ENABLED` and `TURNSTILE_EXPECTED_HOSTNAMES` in `settings/base.py`, required in `settings/prod.py`, `apps/core/checks.py`, `verify_turnstile` |
+| Generic errors with request ID; DEBUG off; every 403 audited (D21) | `apps/core/exceptions.py`, `apps/core/views.py` |
+| JSON logs, UTC, redaction of secrets | `apps/core/logging.py` |
+| CSP, HSTS, nosniff, Referrer-Policy, Permissions-Policy, COOP/CORP | django-csp (API), `deploy/nginx/*.conf` (SPA) |
+| No source maps; no third-party scripts except Cloudflare Turnstile (D24) | `vite.config.ts` (`sourcemap: false`), nginx denies `*.map`, `deploy/nginx/spa-csp.conf` |
+| Video allow-list; server never fetches user URLs | `settings.VIDEO_EMBED_ALLOWED_HOSTS`, `VideoEmbed.tsx`; rule R-NOFETCH |
+| security.txt / "Report a security problem" | `frontend/public/.well-known/security.txt`, footer link |
+
+---------------------------------------------------------------------------------------------------
+
+## 5. RBAC: permission catalogue, role matrix, scope semantics
+
+Authoritative file: `backend/apps/rbac/catalogue.py` (FROZEN; seeded by migration
+`rbac.0002_seed_catalogue` and `manage.py sync_rbac`).
+
+### 5.1 Scope semantics
+
+A grant = (role, scope_type, scope_id, valid_from, valid_to). Active when
+`valid_from <= now < valid_to (or valid_to NULL)` and the user's status is ACTIVE.
+
+| Scope type | scope_id | Reaches |
+|---|---|---|
+| UNIVERSITY | NULL | everything |
+| FACULTY | faculties.id | departments of the faculty and everything below |
+| DEPARTMENT | departments.id | courses, offerings and their content in the department |
+| COURSE | course_offerings.id | that offering and its content |
+
+Each scoped model declares `rbac = ScopePaths(faculty=…, department=…, offering=…, owner=(…))`
+(`apps/core/scoping.py`, helper `via_offering()`). Permission-code suffix decides the filter:
+
+* `*_own` → rows where an owner path equals the user (e.g. `grade.view_own`: `enrolment__user_id`).
+* `*_enrolled` → rows whose offering has an **ACTIVE STUDENT** enrolment for the user.
+* other codes → rows inside the grant's scope via the model's paths. A model without the path for
+  a scope type is reachable only through UNIVERSITY grants (deny by default).
+
+Allowed scope per role: STUDENT {UNIVERSITY}; INSTRUCTOR {COURSE, DEPARTMENT}; HOD {DEPARTMENT,
+FACULTY}; REGISTRAR {UNIVERSITY, FACULTY}; AUDITOR {UNIVERSITY}; SYSADMIN {UNIVERSITY}.
+
+Who can grant (`GRANTABLE_ROLES`): via `role.grant` — SYSADMIN → any role (API refuses SYSADMIN,
+see D13), REGISTRAR → STUDENT, INSTRUCTOR; via `instructor.assign` — HOD → INSTRUCTOR within
+scope. Never to oneself (service + DB CHECK).
+
+### 5.2 Catalogue and matrix
+
+S = STUDENT, I = INSTRUCTOR, H = HOD, R = REGISTRAR, A = AUDITOR, X = SYSADMIN.
+
+| Permission | S | I | H | R | A | X | Meaning |
+|---|---|---|---|---|---|---|---|
+| user.view | | | | ● | ● | ● | list/view accounts (no profile) |
+| user.lookup | | | ● | ● | | ● | id + name + email search (ACTIVE users, ≥ 3 chars, ≤ 20 rows) |
+| user.create | | | | ● | | ● | create accounts |
+| user.update | | | | ● | | ● | status/name changes (only accounts whose roles you could grant) |
+| profile.view_sensitive | | | | ● | | | decrypt national ID etc. (audited) |
+| role.view | | | ● | ● | ● | ● | view grants |
+| role.grant | | | | ● | | ● | grant (matrix-limited) |
+| role.revoke | | | | ● | | ● | end grants |
+| role.review | | | ● | | | ● | termly access review |
+| system.view_settings | | | | | | ● | non-secret settings |
+| faculty/department/programme/term/course.manage | | | | ● | | | structure CRUD |
+| offering.manage | | | | ● | | | offerings CRUD/status |
+| offering.view | | ● | ● | ● | | | offerings in scope |
+| enrolment.manage | | | | ● | | | enrol/withdraw |
+| enrolment.view | | ● | ● | ● | | | rosters in scope |
+| enrolment.view_own | ● | | | | | | own enrolments |
+| instructor.assign | | | ● | | | | assign instructors |
+| content.manage | | ● | | | | | modules/content |
+| content.view | | ● | ● | | | | incl. unpublished |
+| content.view_enrolled | ● | | | | | | published only |
+| announcement.manage / .view | | ● / ● | – / ● | | | | course announcements |
+| announcement.view_enrolled | ● | | | | | | |
+| announcement.manage_public | | | | ● | | ● | university-wide |
+| forum.view / forum.post / forum.moderate | | ● ● ● | ● – – | | | | |
+| forum.view_enrolled / forum.post_enrolled | ● ● | | | | | | |
+| message.send | ● | ● | ● | ● | | | private messages |
+| attendance.manage | | ● | | | | | |
+| attendance.view | | ● | ● | ● | | | |
+| attendance.view_own | ● | | | | | | |
+| assignment.manage / .view | | ● / ● | – / ● | | | | |
+| assignment.view_enrolled | ● | | | | | | |
+| submission.create_own / .view_own | ● ● | | | | | | |
+| submission.view | | ● | ● | | | | |
+| quiz.manage / quiz.view | | ● / ● | – / ● | | | | |
+| quiz.view_enrolled / quiz.attempt_own | ● ● | | | | | | |
+| quiz_attempt.view | | ● | ● | | | | |
+| quiz_attempt.view_own | ● | | | | | | |
+| quiz_attempt.grade | | ● | | | | | mark essays |
+| grade.enter | | ● | | | | | DRAFT entry/submit |
+| grade.view | | ● | ● | ● | | | |
+| grade.view_own | ● | | | | | | PUBLISHED only |
+| grade.approve | | | ● | | | | never own |
+| grade.publish | | ● | | | | | APPROVED → PUBLISHED |
+| grade_history.view | | ● | ● | ● | ● | | |
+| grade_request.create | | ● | | ● | | | corrections |
+| grade_request.create_own / .view_own | ● ● | | | | | | appeals |
+| grade_request.view | | ● | ● | ● | | | |
+| grade_request.decide | | | ● | | | | never own request |
+| transcript.view | | | ● | ● | | | |
+| transcript.view_own | ● | | | | | | incl. alumni |
+| certificate.view | | | | ● | | | |
+| certificate.view_own | ● | | | | | | |
+| report.view | | ● | ● | ● | | | dashboards |
+| report.export | | | ● | ● | | | audited, rate-limited |
+| audit.view | | | | | ● | ● | |
+| audit.verify | | | | | ● | | |
+| dsr.view | | | | | ● | ● | |
+| dsr.process | | | | ● | | ● | |
+
+SELF endpoints (no permission code; any authenticated ACTIVE user acting on `request.user`, no
+object id from the client): own profile, password change, own sessions, own MFA factors, own
+consents, own data-subject requests, own data export, messaging inbox/sent.
+
+---------------------------------------------------------------------------------------------------
+
+## 6. Backend conventions (all work packages)
+
+### 6.1 Writing an endpoint
+
+```python
+# apps/<app>/views.py
+from rest_framework import viewsets, mixins
+from apps.rbac.permissions import ScopedQuerysetMixin, IsActiveUser
+from apps.rbac.services import require, target_for
+from apps.audit.services import record
+
+class AssignmentViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
+    serializer_class = AssignmentSerializer
+    queryset = Assignment.objects.select_related("offering").order_by("due_at")
+    required_permissions = {                      # deny by default: missing key = 403
+        "list": ("assignment.view", "assignment.view_enrolled"),
+        "retrieve": ("assignment.view", "assignment.view_enrolled"),
+        "create": "assignment.manage",
+        "partial_update": "assignment.manage",
+        "destroy": "assignment.manage",
+    }
+
+    def get_queryset(self):                       # nested route: also filter by URL parent
+        return super().get_queryset().filter(offering_id=self.kwargs["offering_id"])
+
+    def perform_create(self, serializer):         # create has no object yet → check the parent
+        offering = get_object_or_404(CourseOffering, pk=self.kwargs["offering_id"])
+        require(self.request.user, "assignment.manage", target_for(offering))
+        obj = serializer.save(offering=offering)
+        record("assignment.create", request=self.request, object_type="assignment", object_id=obj.pk)
+```
+
+Rules (a verifier checks every one):
+
+* **R-PERM** Every view sets `required_permissions` (or is a documented public/SELF view with
+  `permission_classes = [AllowAny]` / `[IsActiveUser]`). Never set `authentication_classes = []`.
+* **R-SCOPE** Every queryset returned to a client goes through `ScopedQuerysetMixin` or
+  `rbac.services.scope_filter`. Out-of-scope ids must yield 404, never 403 or data.
+* **R-PARENT** Nested routes verify the parent object with the action's permission
+  (`require(user, perm, target_for(parent))`) before creating children.
+* **R-OWNER** Ownership fields (`student`, `author`, `graded_by`, `requested_by`, `granted_by`, …)
+  are set from `request.user` on the server, never read from the request body.
+* **R-SELF-RECORD** (D20) Staff actions on a student record call
+  `assessment.services.grading.forbid_own_record` (or an equivalent check): nobody acts on their own record.
+* **R-SERIALIZER** Explicit `fields = [...]` lists (never `__all__`); read-only for ids, owners,
+  timestamps, status fields changed by workflow actions; never serialise `password`,
+  `answer_key`, any encrypted field (except the documented SELF/profile endpoints), `token_hash`,
+  `refresh_token_hash`.
+* **R-TIME** Deadlines, quiz timers, lateness use `django.utils.timezone.now()` only. Client
+  timestamps are ignored.
+* **R-AUDIT** Call `apps.audit.services.record(action, request=…, object_type=…, object_id=…, outcome=…)`
+  for: logins/MFA/password events, permission denials (automatic, D21), role and grade changes,
+  sensitive-record reads, admin actions, exports. Action names are `resource.verb`
+  (e.g. `grade.publish`, `auth.login`). Never put personal data or secrets in an audit row.
+* **R-SQL** ORM only. No `raw()`, `extra()`, `cursor.execute` (except foundation code). No string-
+  built lookups from user input (`order_by` must use an allow-list).
+* **R-NOFETCH** The server never fetches a user-supplied URL.
+* **R-HTML** Rich text goes into `SanitisedHTMLField` columns; plain-text columns are rendered as
+  text on the client. Do not call `mark_safe` anywhere.
+* **R-ENC** Encrypted fields are written only via `save()`/`create()`. Never log them.
+* **R-RLS** Code that touches `submissions`, `quiz_attempts` or `messages` outside an HTTP request
+  (Celery task, management command) wraps the work in `apps.core.db.rls_user(user_id)`.
+* **R-THROTTLE** Login/MFA/reset views: `throttle_scope = "auth"`; exports: `"export"`; messages
+  and forum posts: `"message"`.
+* **R-ERRORS** Raise DRF exceptions (`ValidationError({"field": [...]})`, `PermissionDenied`,
+  `NotFound`) – the global handler produces the error envelope. Business-rule conflicts use
+  HTTP 409 with `raise Conflict("message")` defined in your app as
+  `class Conflict(APIException): status_code = 409; default_code = "conflict"`. Django
+  `ValidationError` → 400 and `IntegrityError` → 409 are mapped globally (D21).
+* **R-ORDER** List querysets have a deterministic `order_by` (pagination).
+
+### 6.2 API conventions
+
+* Base path `/api/v1/<app prefix>/` (prefixes fixed in `config/urls.py`): `auth/`, `rbac/`,
+  `admin/`, `academics/`, `delivery/`, `assessment/`, `records/`, `audit/`, `privacy/`.
+* JSON only (requests); responses JSON except CSV exports. Trailing slashes on all paths.
+* IDs are UUID strings. Datetimes ISO-8601 UTC. Scores are strings with 2 decimals (DRF Decimal).
+* Pagination: `{count, next, previous, results}`; `?page=`, `?page_size=` (≤100).
+* Errors: `{"error": {"code", "message", "request_id", "fields"?}}`. Codes used so far:
+  `validation_error, not_authenticated, permission_denied, mfa_required, not_found,
+  method_not_allowed, unsupported_media_type, rate_limited, csrf_failed, payload_too_large,
+  server_error, conflict, invalid_credentials, sod_violation, published_immutable, quiz_time_expired,
+  two_person_required`.
+* Status codes: 200/201/204; 400 validation; 401 no session; 403 permission/CSRF/MFA; 404 not
+  found or out of scope; 409 workflow conflict; 413; 415; 429.
+
+### 6.3 Tests
+
+* pytest-django. Shared fixtures in `backend/conftest.py`: `world` (synthetic university: see
+  `apps/core/demo.py`), `api_client`, `csrf_client`, `client_for(user)` (logs in through the real
+  session policy), `postgres_only`.
+* Audit entries are visible immediately in tests (single DB connection).
+* Every endpoint needs at least: anonymous → 401; wrong role → 403; out-of-scope object → 404;
+  happy path; each business rule's negative case. Put tests in `apps/<app>/tests/test_api_<area>.py`.
+* Cross-package security regressions live in `apps/core/tests/test_cross_package_security.py`.
+
+---------------------------------------------------------------------------------------------------
+
+## 7. Data model (implemented; FROZEN)
+
+Authoritative definitions: `apps/*/models.py`. Every table: `created_at`, `updated_at`
+(TIMESTAMPTZ). PKs UUIDv4 except `audit_logs.id` BIGSERIAL and `role_permissions` (composite PK).
+FKs to users use `ON DELETE PROTECT` (users are soft-deleted / anonymised, never removed).
+
+| Table (app) | Columns | Constraints |
+|---|---|---|
+| users (accounts) | id, email, password_hash, full_name, status, mfa_enabled, failed_logins, locked_until, last_login_at | email unique + lower(email) unique; status ∈ ACTIVE/LOCKED/SUSPENDED/DELETED; failed_logins ≥ 0 |
+| user_profiles | user_id (PK/FK), national_id_enc, phone_enc, date_of_birth_enc, address_enc | all BYTEA AES-256-GCM |
+| mfa_factors | id, user_id, type, secret_enc, credential_id | type ∈ TOTP/WEBAUTHN; credential_id unique when set; WEBAUTHN needs credential_id. `secret_enc` = TOTP base32, or JSON `{"public_key","sign_count","transports"}` for WebAuthn |
+| sessions | id, user_id, refresh_token_hash, ip, expires_at, revoked_at | hash unique |
+| password_resets | id, user_id, token_hash, expires_at, used_at | hash unique |
+| consents | id, user_id, purpose, granted_at, withdrawn_at | one active per purpose; withdrawn ≥ granted |
+| roles (rbac) | id, code, name, is_system | code unique ∈ 6 codes |
+| permissions | id, code, resource, action | code unique |
+| role_permissions | role_id, permission_id | composite PK |
+| user_roles | id, user_id, role_id, scope_type, scope_id, granted_by, valid_from, valid_to | granted_by ≠ user_id; UNIVERSITY ⇔ scope_id NULL; valid_to > valid_from |
+| faculties (academics) | id, name, dean_user_id | name unique |
+| departments | id, faculty_id, name, head_user_id | (faculty, name) unique |
+| programmes | id, department_id, name, level, credits | credits > 0; level enum |
+| terms | id, name, start_date, end_date, is_current | end > start; at most one current |
+| courses | id, department_id, code, title, credits | code unique; credits > 0 |
+| course_offerings | id, course_id, term_id, section, coordinator_id, status | (course, term, section) unique; status ∈ DRAFT/OPEN/CLOSED/ARCHIVED |
+| enrolments | id, user_id, offering_id, role_in_course, status, enrolled_at | (user, offering) unique; enums |
+| modules (delivery) | id, offering_id, title, order_index, published | |
+| content_items | id, module_id, type, title, body_html_sanitised, url | type ∈ PAGE/VIDEO/LINK; url required unless PAGE |
+| announcements | id, offering_id (NULL = public), author_id, body_sanitised | |
+| forum_posts | id, offering_id, author_id, body_sanitised | |
+| messages | id, author_id, recipient_id, body_sanitised | author ≠ recipient; **RLS** (SELECT/INSERT only) |
+| attendance | id, offering_id, user_id, session_date, status | (offering, user, date) unique; status enum |
+| assignments (assessment) | id, offering_id, title, instructions, due_at, max_score, rubric (E5, JSONB) | max_score > 0; rubric points sum to max_score (API) |
+| submissions | id, assignment_id, student_id, answer_html_sanitised, submitted_at, is_late, similarity_score | (assignment, student) unique; similarity 0–100; **RLS** |
+| quizzes | id, offering_id, title, time_limit | time_limit > 0 (minutes) |
+| questions | id, quiz_id, type, body, options (E3), answer_key_enc | type enum; MCQ needs options |
+| quiz_attempts | id, quiz_id, student_id, started_at, answers_json, score, submitted_at (E4) | (quiz, student) unique; score ≥ 0; **RLS** |
+| grades | id, enrolment_id, assessment_type, assessment_id, score, status, graded_by, approved_by, rubric_scores (E5, JSONB) | approved_by ≠ graded_by; APPROVED/PUBLISHED need approver; score ≥ 0; (enrolment, type, assessment) unique |
+| grade_history | id, grade_id, old_score, new_score, changed_by, reason, changed_at | reason ≠ ''; **insert-only** |
+| grade_change_requests (E1) | id, grade_id, kind, requested_by, reason, proposed_score, status, decided_by, decided_at, decision_note | decided_by ≠ requested_by; OPEN ⇔ decided_by NULL; reason ≠ '' |
+| audit_logs (audit) | id, ts, actor_id, actor_role, action, object_type, object_id, ip, outcome, prev_hash, hash | outcome enum; hash unique; **insert-only** |
+| data_subject_requests (E2, privacy) | id, user_id, type, status, details, handled_by, completed_at, handler_note | handled_by ≠ user_id; enums |
+
+Schema changes: only via the architect. A builder who needs one stops and reports
+`ESCALATE: schema change needed — <table/column/why>`.
+
+---------------------------------------------------------------------------------------------------
+
+## 8. Per-app API specification
+
+Notation: `METHOD path` — permission — scope/business rules. Paths are relative to the app prefix.
+"SELF" = `IsActiveUser`, acts on `request.user` only. "PUBLIC" = `AllowAny` (still CSRF-checked on
+writes, still throttled).
+
+### 8.1 accounts — `/api/v1/auth/` (WP1)
+
+Foundation already provides: models, `SessionPolicyMiddleware`, `services/sessions.py`
+(`start_session`, `end_session`, `revoke_user_sessions`, `current_session_id`), validators,
+`rbac.services.describe_access`.
+
+| Endpoint | Access | Rules |
+|---|---|---|
+| `POST login/` | PUBLIC, throttle `auth` | Body `{email, password, turnstile_token?}`. Unknown email → run a dummy `check_password` (timing parity) → 400 `invalid_credentials`. Wrong password, locked (`locked_until > now`), non-ACTIVE → same 400 `invalid_credentials` message. Failure: `failed_logins += 1` and record the window start in cache `login_fail_window:<user_id>` (TTL 15 min); at ≥ `LOGIN_CAPTCHA_THRESHOLD` (3) require a valid Turnstile token (verify server-side at `https://challenges.cloudflare.com/turnstile/v0/siteverify`, fixed URL, requiring `success: true` and a hostname in `TURNSTILE_EXPECTED_HOSTNAMES`; CAPTCHA applies **iff `settings.TURNSTILE_ENABLED`** — never infer "disabled" from an empty secret; when enabled and Cloudflare is unreachable, fail closed); at ≥ 5 within 15 min set `locked_until = now + 15 min`. Audit `auth.login` DENIED/SUCCESS. Success with an MFA factor: store pre-auth `{"uid", "at"}` in session key `_sl_preauth` (TTL `MFA_PREAUTH_TTL_SECONDS`), `cycle_key()`, respond `{"mfa_required": true, "methods": [...]}`; no login yet. Success without factors: `start_session()`, reset counters, respond `{"mfa_required": false, "mfa_enrolment_required": <bool>}`; the flag is true for a staff account while `MFA_REQUIRED_FOR_STAFF`, and that session is **enrolment-only** (see below). Response includes `captcha_required` when applicable. |
+| `POST login/mfa/totp/` | PUBLIC (needs valid `_sl_preauth`), throttle `auth` | `{code}`; `pyotp.TOTP(secret).verify(code, valid_window=1)`; reject reuse of the same time-step (cache `totp_used:<factor_id>:<step>`). 5 wrong codes → drop pre-auth. On success `start_session()`. Audit `auth.mfa`. |
+| `POST login/mfa/webauthn/options/`, `POST login/mfa/webauthn/verify/` | PUBLIC (pre-auth) | py_webauthn authentication ceremony; challenge in session; `rp_id=WEBAUTHN_RP_ID`, `expected_origin=FRONTEND_ORIGIN`; update `sign_count`, reject counter regression. |
+| `POST logout/` | SELF, enrolment | `end_session()`; audit `auth.logout`. 204. |
+| `GET me/` | SELF, enrolment | `{id, email, full_name, mfa_enabled, mfa_enrolment_required, roles, permissions}` = user fields + `describe_access(user)`; no profile PII. Contract used by the SPA (`frontend/src/lib/types.ts: Me`). |
+| `GET me/profile/`, `PATCH me/profile/` | SELF | Own profile: phone, address editable; national_id shown masked (last 4 only); date_of_birth read-only. |
+| `POST password/change/` | SELF, enrolment, throttle `auth` | `{current_password, new_password}`; validate; set; `revoke_user_sessions(except current)`; `update_session_auth_hash`; email notice; audit. |
+| `POST password/reset/` | PUBLIC, throttle `auth` | `{email}` → always 202 `{}`. If ACTIVE user: invalidate unused tokens, `token = secrets.token_urlsafe(32)`, store SHA-256, expires 15 min, email `FRONTEND_ORIGIN/password/reset#token=<token>` (fragment: never sent to servers/logs). |
+| `POST password/reset/confirm/` | PUBLIC, throttle `auth` | `{token, new_password}`; single use; set password; `used_at`; revoke all sessions; clear lockout; email notice; audit. |
+| `GET sessions/` | SELF, enrolment | Own active sessions `{id, ip, created_at, expires_at, current}`. |
+| `DELETE sessions/{id}/` | SELF, enrolment | Own only (404 otherwise); revoke; if current → logout. |
+| `POST sessions/revoke-others/` | SELF, enrolment | |
+| `GET mfa/factors/` | SELF, enrolment | `{id, type, created_at}` only. |
+| `POST mfa/totp/setup/` | SELF, enrolment | Generate secret, keep it in session until confirmed, return `{otpauth_uri, secret}` once. |
+| `POST mfa/totp/confirm/` | SELF, enrolment | `{code, password}` (step-up) → create factor, `mfa_enabled=True`, revoke other sessions, email, audit. |
+| `POST mfa/webauthn/register/options/`, `…/verify/` | SELF, enrolment | Registration ceremony; store credential. |
+| `DELETE mfa/factors/{id}/` | SELF | Requires `{password}` re-auth; staff cannot remove their last factor; audit. |
+
+**Enrolment-only session (`MFA_REQUIRED_FOR_STAFF`).** A staff account (any active non-STUDENT
+grant) without an MFA factor that signs in with its password gets a session, but it can do nothing
+except enrol a factor. `IsActiveUser` applies the same gate as `ScopedPermission`: it audits
+`authz.denied.mfa_required` and answers 403 `mfa_required` on every endpoint, SELF ones included
+(profile, messages and contacts, consents, data-subject requests, data export, reference reads),
+unless the view sets `mfa_enrolment_allowed = True`. That opt-out is set only on the endpoints marked
+"enrolment" above, which are exactly what the SPA's `/account/security` page needs: `logout/`,
+`me/`, `password/change/`, `sessions/` (list, delete, revoke-others), `mfa/factors/` (list),
+`mfa/totp/setup|confirm/` and `mfa/webauthn/register/options|verify/`. `ScopedPermission` has no
+opt-out. PUBLIC (`AllowAny`) endpoints are unaffected. Confirming the first factor (with the
+password) sets `mfa_enabled`, lifts the gate for the current session and makes later sign-ins
+require the second factor. The SPA sends an `mfa_enrolment_required` session to `/account/security`
+after login and from every private route (`RequireAccess`); this is UX only, the API enforces it.
+
+Also: Celery task `send_security_email(user_id, kind)` for new-device login (IP not among the
+user's last 10 sessions), password and MFA changes. Never email codes or tokens other than the reset link.
+
+### 8.2 rbac — `/api/v1/rbac/` and administration — `/api/v1/admin/` (WP2)
+
+| Endpoint | Permission | Rules |
+|---|---|---|
+| `GET rbac/roles/` | role.view | roles with their permission codes (from DB). |
+| `GET rbac/grants/` | role.view | UNIVERSITY holders: all. HOD (DEPARTMENT/FACULTY scope): grants whose scope lies in their departments (DEPARTMENT grants for those depts + COURSE grants for offerings in them). Filters `?user=&role=&active=true`. Implement the HOD filter explicitly (UserRole has no `rbac` paths). |
+| `POST rbac/grants/` | role.grant or instructor.assign | `{user_id, role, scope_type, scope_id, valid_to?}` → `rbac.services.grant_role(granted_by=request.user, via_permission=…)`. role SYSADMIN → 409 `two_person_required`. INSTRUCTOR at COURSE: default `valid_to` = end of the offering's term (23:59:59 UTC); 409 if the user is a student of that offering; creates/reactivates the INSTRUCTOR roster mirror (D5, D20). |
+| `POST rbac/grants/{id}/revoke/` | role.revoke (or instructor.assign for COURSE INSTRUCTOR grants in scope) | `revoke_grant()`; withdraws the roster mirror when the last COURSE INSTRUCTOR grant ends; cannot revoke the last active SYSADMIN grant (409). |
+| `GET rbac/access-review/` | role.review | Active grants in scope with last review (latest `role.review.confirm` audit row for the grant). |
+| `POST rbac/access-review/{grant_id}/confirm/`, `…/revoke/` | role.review (+ role.revoke / instructor.assign for revoke) | Audit `role.review.confirm` / revoke. Nobody confirms their own grant. |
+| `GET admin/users/` | user.view | `?q=` (email/name icontains), `?status=`; fields id, email, full_name, status, mfa_enabled, last_login_at, created_at. |
+| `GET admin/users/lookup/?q=` | user.lookup | ≥ 3 chars, ≤ 20 results, `{id, full_name, email}`, ACTIVE users only. |
+| `POST admin/users/` | user.create | `{email, full_name}` → unusable password, STUDENT grant via `grant_role(granted_by=request.user)`, password-set email (reset-token flow). Audit. |
+| `PATCH admin/users/{id}/` | user.update | `{full_name?, status?}`; only accounts whose roles the actor could grant; cannot change own status; SUSPENDED/LOCKED/DELETED → `revoke_user_sessions`; audit `user.status`. |
+| `GET/PATCH admin/users/{id}/profile/` | profile.view_sensitive (+ user.update for PATCH) | Decrypted profile; **every read audited** `profile.view_sensitive`; PATCH only for accounts whose roles the actor could grant (D20 review finding F2). |
+| `GET admin/system/` | system.view_settings | Non-secret: version, environment, DEBUG (false), HIBP on/off, session limits, throttle rates, active encryption key id (never key material), DB vendor, unapplied migrations count. |
+| mgmt cmd `grant_sysadmin --user EMAIL --approver1 EMAIL --approver2 EMAIL` | server console (VPN) | Two distinct existing SYSADMINs, both re-enter passwords; neither is the grantee; audit `role.grant.sysadmin` + `logger.critical` alert event `breakglass.grant`. File: `apps/administration/management/commands/grant_sysadmin.py`. |
+
+### 8.3 academics — `/api/v1/academics/` (WP3)
+
+| Endpoint | Permission | Rules |
+|---|---|---|
+| `GET public/catalogue/` | PUBLIC | OPEN offerings: course code/title/credits, department, term, section. No personal data. |
+| `GET faculties/ departments/ programmes/ terms/ courses/` (+ `{id}/`) | SELF (reference data) | Read-only lists for any signed-in user. |
+| `POST/PATCH` on the above | faculty/department/programme/term/course.manage | Target scope: faculty → UNIVERSITY; department/programme/course → the parent faculty/department (`require(user, perm, target)`), so a FACULTY-scoped registrar manages only their faculty. Parents are immutable on PATCH. No DELETE (PROTECT FKs); use status/rename. |
+| `POST terms/{id}/make-current/` | term.manage | Unset others and set this one in one transaction. |
+| `GET offerings/` | offering.view or offering.manage | Scoped list; filters `?term=&course=&status=`. |
+| `POST offerings/`, `PATCH offerings/{id}/` | offering.manage | Status transitions DRAFT→OPEN→CLOSED→ARCHIVED; CLOSED→OPEN allowed; others 409. The transition is validated on a `select_for_update` row lock. |
+| `GET offerings/{id}/enrolments/` | enrolment.view | Scoped roster. |
+| `POST offerings/{id}/enrolments/` | enrolment.manage | `{user_id}`; user must hold an active STUDENT grant; offering DRAFT/OPEN; idempotent (existing WITHDRAWN → ACTIVE); concurrent duplicates → 409. |
+| `PATCH enrolments/{id}/` | enrolment.manage | `{status: WITHDRAWN|COMPLETED}`. |
+| `GET my/enrolments/` | enrolment.view_own | Own enrolments with offering, course, term. |
+| `GET offerings/{id}/instructors/` | instructor.assign or offering.view | Active INSTRUCTOR COURSE grants for the offering. |
+| `POST offerings/{id}/instructors/` | instructor.assign (HOD) or role.grant (REGISTRAR) | `{user_id}` → one transaction: `grant_role(INSTRUCTOR, COURSE, offering, valid_to=end of term, via_permission=<the one held at target>)` + enrolment (role_in_course INSTRUCTOR, ACTIVE). |
+| `DELETE offerings/{id}/instructors/{user_id}/` | same | `revoke_grant` + enrolment → WITHDRAWN. |
+
+Put the assignment logic in `apps/academics/services.py` (`assign_instructor`, `unassign_instructor`).
+
+### 8.4 delivery — `/api/v1/delivery/` (WP4)
+
+| Endpoint | Permission | Rules |
+|---|---|---|
+| `GET public/announcements/` | PUBLIC | `offering IS NULL`, newest first. |
+| `POST/PATCH/DELETE announcements/public/…` | announcement.manage_public | author = request.user. Audit. |
+| `GET offerings/{oid}/modules/` | content.view, content.view_enrolled | Students: `published=True` only, items included; staff: all. |
+| `POST offerings/{oid}/modules/`, `PATCH/DELETE modules/{id}/` | content.manage | DELETE only if no items (409). |
+| `GET/POST modules/{mid}/items/`, `PATCH/DELETE items/{id}/` | content.view(_enrolled) / content.manage | VIDEO: `https` and host ∈ `VIDEO_EMBED_ALLOWED_HOSTS` (exact match), else 400. LINK: http/https only. PAGE: body via `SanitisedHTMLField`. Never fetch URLs. |
+| `GET offerings/{oid}/announcements/` | announcement.view, announcement.view_enrolled | |
+| `POST offerings/{oid}/announcements/`, `PATCH/DELETE announcements/{id}/` | announcement.manage | |
+| `GET offerings/{oid}/forum/` | forum.view, forum.view_enrolled | Oldest first, paginated. |
+| `POST offerings/{oid}/forum/` | forum.post, forum.post_enrolled; throttle `message` | Students: ACTIVE enrolment and offering OPEN. Max 10 000 chars. |
+| `DELETE forum/{id}/` | forum.moderate (or author within 15 min) | Audit moderation. |
+| `GET messages/?box=inbox|sent` | SELF | Filter author/recipient = me (RLS also enforces). |
+| `POST messages/` | message.send; throttle `message` | `{recipient_id, body}`; allowed iff sender and recipient share an offering where both have ACTIVE enrolments (any role_in_course), or the sender holds HOD/REGISTRAR. Else 403 (identical for unknown recipients: no account oracle). Max 5 000 chars. |
+| `GET offerings/{oid}/attendance/` | attendance.view, attendance.view_own | `?session_date=`. |
+| `POST offerings/{oid}/attendance/` | attendance.manage | Bulk `{session_date, records:[{user_id, status}]}`; users must be ACTIVE STUDENT enrolments; never the caller (D20); date ≤ today; upsert on (offering, user, date). |
+
+### 8.5 assessment — `/api/v1/assessment/` (WP5)
+
+| Endpoint | Permission | Rules |
+|---|---|---|
+| `GET/POST offerings/{oid}/assignments/`, `GET/PATCH/DELETE assignments/{id}/` | assignment.view(_enrolled) / assignment.manage | DELETE only without submissions. Optional `rubric` (D19); `max_score`/`rubric` frozen once grades exist (409). |
+| `GET assignments/{id}/submission/` | submission.view_own | Own submission or 404. |
+| `PUT assignments/{id}/submission/` | submission.create_own | `{answer_html}`. ACTIVE enrolment and offering OPEN. `submitted_at = now()`, `is_late = now() > due_at`. Resubmission allowed until `due_at`; after the deadline only a first (late) submission is accepted; locked (409) once any grade exists for (enrolment, ASSIGNMENT, id). Max 200 000 chars after sanitising. |
+| `GET assignments/{id}/submissions/` | submission.view | Scoped. |
+| Celery `compute_similarity(assignment_id)` | – | Word 5-gram Jaccard vs. other submissions of the same assignment, store max × 100; run inside `rls_user(<instructor id who triggered>)`. Optional. |
+| `GET/POST offerings/{oid}/quizzes/`, `PATCH quizzes/{id}/` | quiz.view(_enrolled) / quiz.manage | |
+| `GET/POST quizzes/{id}/questions/`, `PATCH/DELETE questions/{id}/` | quiz.view / quiz.manage | `answer_key` write-only (D12); GET returns `has_answer_key`. Students never call this endpoint. Edits blocked (409) once any attempt exists. |
+| `POST quizzes/{id}/attempt/` | quiz.attempt_own | Start: ACTIVE enrolment, offering OPEN, no existing attempt (409). Returns questions `{id, type, body, options}` and `deadline = started_at + time_limit`. |
+| `PATCH quizzes/{id}/attempt/` | quiz.attempt_own | `{answers: {question_id: value}}` merge; only if not submitted and `now ≤ deadline`. |
+| `POST quizzes/{id}/attempt/submit/` | quiz.attempt_own | Sets `submitted_at`. Answers in the body are accepted only while `now ≤ deadline`; inside the `QUIZ_SUBMIT_GRACE_SECONDS` window the submit succeeds with the answers saved before the deadline; after the grace window → 409 `quiz_time_expired` (saved answers are marked). Auto-mark MCQ/TRUE_FALSE/SHORT; with ESSAY questions `score` stays NULL until marked. Score = % of questions correct (equal weights), 2 dp. |
+| `GET quizzes/{id}/attempt/` | quiz_attempt.view_own | Own attempt, score after submit; never keys. |
+| `GET quizzes/{id}/attempts/`, `POST attempts/{id}/mark/` | quiz_attempt.view / quiz_attempt.grade | Mark `{question_id: 0|1}` for SHORT/ESSAY, recompute score; never your own attempt (D20). |
+| `GET offerings/{oid}/grades/` | grade.view | Scoped gradebook. |
+| `POST offerings/{oid}/grades/` | grade.enter | `{enrolment_id, assessment_type, assessment_id, score?, rubric_scores?}`; enrolment ACTIVE STUDENT in this offering and not the caller's own (D20); assessment belongs to the offering; score ≤ assignment.max_score (ASSIGNMENT) or ≤ 100 (QUIZ, FINAL); with `rubric_scores` the server derives `score` (D19). `graded_by = request.user`, status DRAFT; grade_history row (old NULL, reason "initial entry"). |
+| `PATCH grades/{id}/` | grade.enter | `{score? | rubric_scores?, reason}` DRAFT only (409 otherwise); grade_history row; audit. |
+| `POST grades/{id}/submit/` | grade.enter | DRAFT → SUBMITTED. |
+| `POST grades/{id}/approve/` | grade.approve | SUBMITTED → APPROVED; `approved_by = request.user`; if `request.user == graded_by` → 403 `sod_violation` (DB CHECK is the backstop). |
+| `POST grades/{id}/return/` | grade.approve | SUBMITTED → DRAFT, `{reason}` required; audit. |
+| `POST grades/{id}/publish/` | grade.publish | APPROVED → PUBLISHED. |
+| `POST offerings/{oid}/grades/bulk/{submit|approve|publish}/` | as above | `{ids: [...]}`; all-or-nothing transaction; each id must be in scope. |
+| `GET my/grades/` | grade.view_own | **status = PUBLISHED only** (mandatory test). |
+| `GET grades/{id}/history/` | grade_history.view | |
+| `POST grade-requests/` | grade_request.create_own (APPEAL) / grade_request.create (CORRECTION) | Grade must be PUBLISHED. APPEAL: own grade, within `GRADE_APPEAL_WINDOW_DAYS` of publication (`grades.updated_at` at publish), one OPEN appeal per grade. CORRECTION: `proposed_score` required, grade in requester's scope, never the requester's own grade. `requested_by = request.user`. |
+| `GET grade-requests/` | grade_request.view, grade_request.view_own | Scoped. |
+| `POST grade-requests/{id}/decide/` | grade_request.decide | `{decision: APPROVED|REJECTED, note, final_score?}`; decider ≠ requester, ≠ the grade's `graded_by`, ≠ the grade's student (403 `sod_violation`). APPROVED: in one transaction update `grades.score` (clears `rubric_scores`), insert grade_history (`reason` = request reason + " / " + note, `changed_by` = decider), set request fields, audit `grade.change`. Status of the grade stays PUBLISHED. |
+
+PUBLISHED grades are never changed by PATCH (409 `published_immutable`).
+
+### 8.6 records — `/api/v1/records/` (WP6)
+
+| Endpoint | Permission | Rules |
+|---|---|---|
+| `GET my/transcript/` | transcript.view_own | PUBLISHED FINAL grades over all own enrolments (ACTIVE or COMPLETED): course code/title/credits, term, score; total credits passed (score ≥ `PASS_MARK`). JSON; printing via a print stylesheet (no files stored). |
+| `GET transcripts/{user_id}/` | transcript.view | Rows limited by `scope_filter(user, Enrolment…, "transcript.view")` (HOD sees only their departments' courses). Every access audited `transcript.view` (FERPA disclosure log). |
+| `GET my/certificates/` | certificate.view_own | One per COMPLETED enrolment with PUBLISHED FINAL ≥ `PASS_MARK`: `{course, term, issued_to, verification_code}`; code = first 16 hex of HMAC-SHA256(SECRET_KEY, enrolment_id). |
+| `GET certificates/{user_id}/` | certificate.view | Audited. |
+| `GET reports/progress/` | report.view | Per offering in scope: enrolled count, submission rate, mean PUBLISHED grade, attendance rate. Aggregates only; hide means for cohorts < 5. |
+| `POST reports/export/` | report.export; throttle `export` | `{report: "progress"|"grades", offering_id?}` → `text/csv` body. Neutralise CSV injection (prefix `'` to cells starting with `= + - @ \t \r`). Audit `report.export` with row count in `object_id`; above `EXPORT_MASS_ROW_THRESHOLD` log `logger.warning(..., extra={"event": "export.mass"})` for the SIEM alert. |
+
+### 8.7 privacy — `/api/v1/privacy/` (WP6)
+
+| Endpoint | Permission | Rules |
+|---|---|---|
+| `GET consents/`, `POST consents/` `{purpose}`, `POST consents/{purpose}/withdraw/` | SELF | Grant creates a row (`granted_at=now`); withdraw sets `withdrawn_at`. Audit. |
+| `GET dsr/`, `POST dsr/` `{type, details}` | SELF | Max 3 OPEN requests. The subject sees `handler_note`. |
+| `GET dsr/manage/` | dsr.view | All requests, filters. |
+| `POST dsr/{id}/process/` | dsr.process | `{status, note}`; `handled_by = request.user` (≠ subject, DB CHECK); `note` stored in `handler_note`. ERASURE + COMPLETED runs `anonymise_user()`: email `deleted+<uuid>@invalid`, full_name "Deleted user", status DELETED, unusable password, delete profile + MFA factors, revoke grants and sessions, withdraw consents; academic records kept (legal retention, anonymised after `RETENTION_YEARS` (default 6) by the daily `privacy.retention_anonymise` job / `manage.py apply_retention`). Refused (409) for the last active SYSADMIN. Audit. |
+| `GET export/` | SELF; throttle `export` | JSON of own data: account, own profile (decrypted), consents, enrolments, PUBLISHED grades, own submissions, own attempts (no keys), own messages, sessions. Audit `data.export`. |
+
+### 8.8 audit — `/api/v1/audit/` (WP6; models/services FROZEN)
+
+| Endpoint | Permission | Rules |
+|---|---|---|
+| `GET logs/` | audit.view | Filters `actor, action (prefix), outcome, object_type, object_id, from, to`; ordered `-id`; paginated. Each query audited `audit.search`. Read-only (no write routes). |
+| `GET security-events/` | audit.view | `outcome IN (DENIED, ERROR)` or action starts with `auth.`. |
+| `POST verify/` | audit.verify | `verify_chain()` → `{ok, first_bad_id, rows_checked}`; audited. |
+
+---------------------------------------------------------------------------------------------------
+
+## 9. Frontend specification
+
+### 9.1 Conventions (FROZEN foundation, all WPs)
+
+* **HTTP**: only `src/lib/api.ts` (`api.get/post/put/patch/delete`). Cookie session, CSRF token in
+  memory, `credentials: 'same-origin'`, absolute URLs rejected. After login or logout call
+  `resetCsrfToken()` then `auth.refresh()`.
+* **No tokens or personal data in localStorage/sessionStorage** (ESLint error).
+* **No raw HTML** (`dangerouslySetInnerHTML`, `innerHTML`, `insertAdjacentHTML`, `document.write`
+  are ESLint errors). Rich text → `<SafeHtml html={...} />`. Videos → `<VideoEmbed url title />`.
+  Plain-text fields render as `{text}`. Links from data are rendered only after an http(s) check.
+* **Forms**: React Hook Form + Zod (`zodResolver`). Mirror server limits; show server
+  `ApiError.fields` next to inputs; show `<ErrorBanner error={err} />` (includes request ID).
+* **Auth state**: `useAuth()` → `{status, me, refresh, logout, hasRole, hasAnyRole, hasPermission, hasAnyPermission}`.
+  Guards are UX only.
+* **UI kit** (`src/components/ui.tsx`): `Button, TextField, TextArea, Spinner, ErrorBanner,
+  PageHeader, EmptyState, Card, DataTable`. Data hook: `useApiGet<T>(path, {query})`.
+* **Accessibility (WCAG 2.2 AA)**: labelled inputs, keyboard reachable controls, visible focus,
+  `role="alert"` for errors, table captions.
+* **Registration**: each feature exports `feature: FeatureModule` from
+  `src/features/<name>/routes.tsx` with `routes` (`path`, `element`, `access`) and `nav` items.
+  `access` = `'public' | 'authenticated' | {anyRole?, anyPermission?}`. Paths must be unique
+  (checked at startup and in tests). Login route is `/login?next=<relative path>`; validate `next`
+  with `safeNextPath()`.
+* MFA prompt: if any API call returns `mfa_required`, show the link to `/account/security`.
+
+### 9.2 Routes per role
+
+| Path | Access | Owner | Primary roles |
+|---|---|---|---|
+| `/` , `/catalogue`, `/announcements` | public | foundation / WP3 / WP4 | everyone |
+| `/login`, `/login/mfa`, `/password/forgot`, `/password/reset` | public | WP1 | everyone |
+| `/dashboard` | authenticated | foundation | all |
+| `/account/profile`, `/account/security` | authenticated | WP1 | all |
+| `/privacy` | authenticated | WP6 | all |
+| `/messages` | authenticated | WP4 | S, I, H, R |
+| `/my/courses` | enrolment.view_own, offering.view | WP3 | S, I, H, R |
+| `/courses/:offeringId`, `…/modules`, `…/announcements`, `…/forum`, `…/attendance` | content/announcement/forum/attendance view perms | WP4 | S, I, H |
+| `/courses/:offeringId/assignments`, `/assignments/:id`, `/assignments/:id/submissions` | assignment/submission perms | WP5 | S, I, H |
+| `/courses/:offeringId/quizzes`, `/quizzes/:id/edit`, `/quizzes/:id/attempt`, `/quizzes/:id/attempts` | quiz perms | WP5 | S, I, H |
+| `/courses/:offeringId/gradebook`, `/approvals/grades`, `/my/grades`, `/grade-requests` | grade perms | WP5 | I, H, S, R |
+| `/my/transcript`, `/my/certificates`, `/records/transcripts`, `/reports`, `/reports/exports` | records perms | WP6 | S, R, H, I |
+| `/academics/{faculties,departments,programmes,terms,courses,offerings}`, `/academics/offerings/:id/{enrolments,instructors}` | structure perms | WP3 | R, H |
+| `/admin/{users,users/:id,grants,access-review,system}` | user/role/system perms | WP2 | X, R, H |
+| `/admin/announcements` | announcement.manage_public | WP4 | R, X |
+| `/privacy/requests` | dsr.view, dsr.process | WP6 | A, X, R |
+| `/audit/logs`, `/audit/verify` | audit.view, audit.verify | WP6 | A, X |
+
+---------------------------------------------------------------------------------------------------
+
+## 10. Change control (FROZEN files)
+
+Builders must not edit these. Need a change? Stop and report
+`ESCALATE: foundation change needed — <file> — <reason>`.
+
+* `backend/config/**`, `backend/conftest.py`, `backend/requirements*.txt`, `backend/pyproject.toml`
+* `backend/apps/*/models.py`, `backend/apps/*/migrations/**`, `backend/apps/*/apps.py`
+* `backend/apps/core/**` (exception: WP7 may add `apps/core/management/commands/rotate_field_keys.py`)
+* `backend/apps/rbac/{models,catalogue,services,permissions}.py`, `backend/apps/rbac/management/**`
+* `backend/apps/audit/{models,services}.py`, `backend/apps/audit/management/**`
+* `backend/apps/accounts/{models,middleware,validators}.py`, `backend/apps/accounts/services/sessions.py`
+* Foundation tests: `apps/core/tests/**`, `apps/rbac/tests/test_rbac.py`, `apps/rbac/tests/test_drf_permissions.py`, `apps/audit/tests/test_audit_chain.py`, `apps/assessment/tests/test_constraints.py`
+* `frontend/package.json`, `package-lock.json`, `vite.config.ts`, `tsconfig.json`, `eslint.config.js`, `index.html`
+* `frontend/src/{main.tsx,index.css,app/**,auth/**,lib/**,components/**,pages/**,test/**}`
+
+New npm or pip dependencies are requested from the router, not added by builders.
+
+Approved changes to FROZEN files (owner approval required; record each here):
+
+* 2026-11-28 `backend/apps/rbac/services.py`: student rule D25 (`is_staff_permission`, `student_offering_ids`, `blocked_by_student_rule`; `matching_roles` and `scope_q` refuse staff permissions on offerings the user studies in). Changed with owner approval for this one rule; no other behaviour changed.
+
+---------------------------------------------------------------------------------------------------
+
+## 11. Work packages
+
+All seven can run **in parallel**: the foundation already provides every model, the `/me`
+contract (`describe_access`), the session helpers, test fixtures and the route registry. Each
+package owns only the paths listed; anything else is read-only for it.
+
+| WP | Name | Owns (create/edit) | Depends on (read-only use) |
+|---|---|---|---|
+| **WP1** | Identity, sessions and MFA | `backend/apps/accounts/{views.py, serializers.py, urls.py, tasks.py, throttles.py}`, `backend/apps/accounts/services/{auth.py, mfa.py, passwords.py, notifications.py}`, `backend/apps/accounts/tests/test_api_*.py`; `frontend/src/features/auth/**` | sessions service, validators, rbac `describe_access`, audit |
+| **WP2** | Administration and RBAC management | `backend/apps/rbac/{views.py, serializers.py, urls.py}`, `backend/apps/rbac/tests/test_api_*.py`, `backend/apps/administration/**` (except `models.py`, `apps.py`, `migrations/`); `frontend/src/features/admin/**` | rbac services (`grant_role`, `revoke_grant`), accounts models + `revoke_user_sessions`, password-reset token model |
+| **WP3** | Academic structure and enrolment | `backend/apps/academics/{views.py, serializers.py, urls.py, services.py}`, `backend/apps/academics/tests/test_api_*.py`; `frontend/src/features/academics/**` | rbac services |
+| **WP4** | Course delivery | `backend/apps/delivery/{views.py, serializers.py, urls.py, services.py, validators.py}`, `backend/apps/delivery/tests/test_api_*.py`; `frontend/src/features/delivery/**` | academics models |
+| **WP5** | Assessment and grading | `backend/apps/assessment/{views.py, serializers.py, urls.py, tasks.py}`, `backend/apps/assessment/services/**`, `backend/apps/assessment/tests/test_api_*.py`; `frontend/src/features/assessment/**` | academics models, `rls_user` |
+| **WP6** | Records, privacy and audit viewer | `backend/apps/records/**` (except `models.py`, `apps.py`, `migrations/`), `backend/apps/privacy/{views.py, serializers.py, urls.py, services.py}`, `backend/apps/privacy/tests/test_api_*.py`, `backend/apps/audit/{views.py, serializers.py, urls.py}`, `backend/apps/audit/tests/test_api_*.py`; `frontend/src/features/{records,privacy,audit}/**` | assessment/academics/accounts models, audit services |
+| **WP7** | DevSecOps and infrastructure | `.github/**`, `deploy/**`, `docker-compose.yml`, `backend/Dockerfile`, `backend/gunicorn.conf.py`, `backend/.dockerignore`, `docs/ops/**`, `backend/apps/core/management/commands/rotate_field_keys.py` | everything (read) |
+
+Acceptance criteria common to WP1–WP6: every endpoint in section 8 for the package exists with
+the stated permission and rules; tests per 6.3 pass on SQLite (`pytest`) **and** PostgreSQL
+(`docker compose --profile test run --rm test`); `npm run lint`, `npm test`, `npm run build`
+pass; placeholders for the package's routes replaced by real pages; no frozen file touched.
+
+WP-specific acceptance:
+
+* **WP1**: login timing parity for unknown emails; lockout after 5 failures/15 min; CAPTCHA flag
+  after 3; MFA required before `start_session` for staff and users with factors; TOTP replay
+  rejected; reset token single-use, 15-minute expiry, never logged; sessions list/revoke; tests
+  for each.
+* **WP2**: no self-grant (API 403); REGISTRAR cannot grant HOD/AUDITOR/SYSADMIN; HOD grants only
+  INSTRUCTOR in own department; SYSADMIN via API → 409; sensitive profile reads audited;
+  `grant_sysadmin` command with tests.
+* **WP3**: FACULTY-scoped registrar cannot touch another faculty; instructor assignment creates
+  grant + enrolment atomically with term-end expiry; public catalogue exposes no personal data.
+* **WP4**: unpublished modules invisible to students; VIDEO host allow-list; message recipient
+  rule; forum XSS payloads stored sanitised; attendance only for enrolled students.
+* **WP5**: deadline/lateness and quiz timer from server clock; answer keys never in any response
+  (assert over every serializer); grader cannot approve own grade (API 403 + DB); published grade
+  immutable except via decided request with history + audit; students see only PUBLISHED grades.
+* **WP6**: transcripts include COMPLETED enrolments (alumni); HOD transcript view limited to own
+  departments; every transcript/export access audited; CSV injection neutralised; erasure
+  anonymises without breaking FKs; audit API has no write routes.
+* **WP7**: GitHub Actions workflow running Bandit, Semgrep (incl. a rule banning `raw(`, `extra(`,
+  `cursor.execute` outside `apps/core` and migrations, and `dangerouslySetInnerHTML`), pip-audit,
+  `npm audit --audit-level=high`, Gitleaks, Trivy (images), OWASP ZAP baseline against the compose
+  stack, backend tests on Postgres, frontend lint/test/build; Dependabot config; nginx image with
+  ModSecurity + OWASP CRS 4 (`owasp/modsecurity-crs:nginx-alpine`) behind a flag; Postgres TLS
+  (`DB_SSLMODE=verify-full`) with generated certs; pgAudit-enabled Postgres image option;
+  cloudflared service (profile `edge`); Vault Agent example config rendering `/run/secrets/*`;
+  Loki/Promtail and Wazuh agent stub configs; nightly encrypted `pg_dump` script (35-day
+  retention) and restore runbook; egress allow-list doc; `rotate_field_keys` command
+  (re-encrypt all encrypted columns with the active key, batch, idempotent, audited). Actions
+  pinned to commit SHAs (tag in a trailing comment) and container images to versions.
+
+Suggested order inside a package: serializers → services → views/urls → backend tests → pages.
+
+---------------------------------------------------------------------------------------------------
+
+## 12. Running and testing
+
+Backend (local, SQLite, Windows/Git Bash):
+
+```
+cd backend
+py -m venv .venv && .venv/Scripts/python -m pip install -r requirements-dev.txt
+.venv/Scripts/python -m pytest -q                       # SQLite: Postgres-only tests are skipped
+export FIELD_ENCRYPTION_KEYS=<from: python manage.py generate_keys>   # dev server only
+.venv/Scripts/python manage.py migrate && .venv/Scripts/python manage.py runserver
+DEMO_PASSWORD='<12+ chars>' .venv/Scripts/python manage.py seed_demo   # synthetic users
+```
+
+Full stack (Docker):
+
+```
+sh deploy/scripts/init-secrets.sh                 # once; creates ./secrets (git-ignored)
+docker compose up -d --build                      # https://localhost:8443 (self-signed)
+docker compose --profile test run --rm test       # backend tests on PostgreSQL 16 (incl. RLS)
+docker compose exec backend python manage.py check --deploy
+BOOTSTRAP_PASSWORD='<12+ chars>' docker compose run --rm migrate python manage.py bootstrap_sysadmin --email admin@example.org
+```
+
+Frontend:
+
+```
+cd frontend && npm install && npm run lint && npm test && npm run build
+npm run dev                                        # http://localhost:5173, proxies /api to :8000
+```
+
+Other commands: `manage.py sync_rbac`, `manage.py verify_audit_chain [--anchor <json|file>]`,
+`manage.py anchor_audit_chain` (also run hourly by Celery beat), `manage.py generate_keys`,
+`manage.py apply_retention [--apply] [--max N]` (dry-run counts by default; also run daily by Celery beat). Operational procedures (secrets, TLS,
+backups, Turnstile keys): `docs/ops/`.
+
+---------------------------------------------------------------------------------------------------
+
+## 13. Known gaps and risks (tracked)
+
+1. MFA flows, lockout, Turnstile, email notifications: specified, built in WP1.
+2. Vault, Cloudflare Tunnel, ModSecurity, pgAudit, Wazuh, Loki, backups: stubs/docs (WP7).
+3. Postgres TLS is `prefer` in the local stack; production must use `verify-full` (WP7).
+4. Local secrets are world-readable files inside a private directory (Compose file-secret
+   limitation); production uses Vault Agent with per-service ownership.
+5. RLS GUC is defence in depth only (D15). The RLS helper function mirrors `rbac.services`; if
+   scope rules change, both must change together (architect).
+6. Retention job built: `privacy.retention_anonymise` (daily, Celery beat) / `manage.py apply_retention [--apply] [--max N]`
+   anonymises ACTIVE graduates (only STUDENT enrolments, none ACTIVE, >=1 COMPLETED, last term ended more than
+   `RETENTION_YEARS` ago, default and minimum 6) via `anonymise_user`, audited. Kept: anyone with a non-STUDENT grant
+   in the window, deans, heads, coordinators of offerings in the window, open DSRs. SUSPENDED/LOCKED accounts are
+   held (stand-in for legal hold; reported as `held` by the dry run). The run anonymises nobody and audits
+   `privacy.retention.aborted` (ERROR) if more than `RETENTION_MAX_PER_RUN` (default 100) qualify or no term
+   ended within the last year (clock/data sanity).
+7. ESLint 9 is in maintenance; plan the ESLint 10 upgrade with Dependabot (WP7).
+8. Messages have no UPDATE (or DELETE) RLS policy by design: no feature edits a message, so
+   `lms_app` cannot modify one. Add a policy only together with a reviewed edit feature.
+9. Rubrics (D19) are a minimal JSONB design; per-criterion feedback text and rubric templates
+   shared across assignments are not built.
