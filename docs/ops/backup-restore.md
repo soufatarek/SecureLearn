@@ -1,0 +1,107 @@
+# Backup and restore runbook
+
+Objectives: RPO 5 minutes (WAL shipping), RTO 4 hours. Retention **35 days**. Every copy is encrypted before it
+leaves the database host's memory (GPG public-key encryption; the private key is held offline by two named
+custodians, so a compromised server cannot read its own backups).
+
+## What runs
+
+| Job | Script / unit | Schedule | Produces |
+|---|---|---|---|
+| Nightly logical dump | `deploy/backup/pg-dump-nightly.sh` / `securelearn-backup.timer` | 02:15 daily | `dumps/securelearn-<ts>.dump.gpg` (+ globals, roles), each with `.sha256` and a detached signature `.sig` |
+| Weekly base backup | `deploy/backup/base-backup.sh` / `securelearn-basebackup.timer` | Sun 03:30 | `base/base-<ts>.tar.gz.gpg` (PITR starting point) |
+| WAL archiving | postgres `archive_command` -> `wal_archive` volume; `deploy/backup/wal-ship.sh` / `securelearn-wal-ship.timer` | every 5 min (and `archive_timeout=300`) | `wal/<segment>.gz.gpg` |
+| Retention | `deploy/backup/prune.sh` (called by the jobs) | with each job | deletes anything older than 35 days locally and on the offline drive |
+
+Copies: local LUKS disk (`BACKUP_DIR`), **offline drive** (`OFFLINE_DIR`, rotated weekly, stored in a locked room) and
+**off-site** (`OFFSITE_RSYNC`, SSH key restricted to the backup path; prune there with the same 35-day policy).
+
+## Install
+
+```sh
+install -d -m 0700 /etc/securelearn /srv/backups/securelearn
+cp deploy/backup/backup.env.example /etc/securelearn/backup.env && chmod 600 /etc/securelearn/backup.env
+gpg --import backup-ops-public.asc            # PUBLIC key only. The private key never touches this host.
+gpg --batch --passphrase "" --quick-generate-key securelearn-backup-signing ed25519 sign never   # SIGNING key
+gpg --list-keys --with-colons securelearn-backup-signing | awk -F: '$1=="fpr"{print $10; exit}'    # -> BACKUP_SIGNING_KEY
+gpg --armor --export securelearn-backup-signing > backup-signing-public.asc                        # carry to the restore host
+cp deploy/backup/systemd/* /etc/systemd/system/ && systemctl daemon-reload
+systemctl enable --now securelearn-backup.timer securelearn-basebackup.timer securelearn-wal-ship.timer
+```
+
+**Backup signing.** The signing key is a different key from the encryption key. Its private half lives only on the
+backup host (no passphrase, so the timer can run unattended; the host is LUKS-encrypted and root-only) and set its
+fingerprint as `BACKUP_SIGNING_KEY` in `backup.env`. The nightly job writes `<dump>.gpg.sig` (detached signature) next
+to each dump and globals file, replicates the `.sig` files, and `prune.sh` deletes them with their dump. The restore
+host needs only the signing **public** key (`gpg --import backup-signing-public.asc`) and `BACKUP_SIGNER_FPR` set to
+the same fingerprint, confirmed out of band. Revoked or expired signing keys are
+refused. After a compromise of the signing key: revoke it, generate a new one, and re-sign (with `sign_file FILE`, so
+the file-name notation is present; a plain `gpg --detach-sign` is refused) only dumps whose sha256 matches the
+pre-compromise offline copies. On the restore host, import the new public key and set `BACKUP_SIGNER_FPR` to the new
+fingerprint, confirmed out of band. Base backups and WAL segments are still unsigned (follow-up, MEDIUM: a
+forged base backup could plant `postgresql.auto.conf`), so treat them as trusted only from the backup host.
+
+Monitoring: alert (Wazuh/Loki) when no `nightly backup OK` line appears within 26 hours, when the `wal_archive`
+volume grows (shipping stalled), or when `pg_stat_archiver.failed_count` increases.
+
+## Restore test (every term, and after any change to the backup tooling)
+
+1. On the restore host (private key available): `deploy/backup/restore.sh /path/securelearn-<ts>.dump.gpg --keep`.
+   It first copies the dump and its `.sig` once into a private temp directory (needs free temp space for one
+   encrypted dump) and reads only that copy from then on, so the file that is verified is the file that is
+   decrypted. Before decrypting anything it requires `<dump>.gpg.sig` and accepts only one good, current SHA-256+
+   signature from the primary key whose fingerprint equals `BACKUP_SIGNER_FPR`, carrying the notation
+   `backup-file@securelearn=<dump file name>` (so an older dump renamed to look newer is refused). A missing
+   signature, tampered file, extra signatures, a signature by any other key (even one in the keyring), or a
+   signature from a revoked or expired signing key is refused with `REFUSING: ...` and **exit 5**. The signature
+   supersedes the `.sha256` file, which restore.sh no longer checks. It then decrypts once to read the dump's table of contents (this pass also lets gpg check
+   the file's integrity before any database is touched), recreates the scratch database `securelearn_restore_test`
+   (owner `lms_migrate`), creates the dump's extensions as `postgres`, restores everything else as `lms_migrate`,
+   and prints row counts for `users`, `audit_logs`, `grades`. Without `--keep` it then drops the scratch database.
+   *Extensions:* `pg_restore --role=lms_migrate` cannot run `CREATE EXTENSION pgaudit` (superuser only) or
+   `COMMENT ON EXTENSION` (owner only). So the script creates each extension by name as superuser and leaves the
+   `EXTENSION` / `COMMENT ... EXTENSION` entries out of the restore list (`pg_restore -L`). Only names in
+   `RESTORE_EXTENSIONS` (default `pgaudit`) are accepted. A dump that contains any other extension is refused
+   (exit 4) before anything is changed. This closes the CREATE EXTENSION path only: pg_restore still connects as
+   `postgres` and `--role` is just `SET ROLE`, so a forged dump could `RESET ROLE`. That is why the signature check comes first:
+   the forged-dump risk now applies only if the backup signing key is compromised (then rotate it and re-sign).
+2. Compare the counts with production at the dump time, then prove the hash chain is intact on the restored copy
+   (a read-only check as `lms_app` over TLS), and drop the scratch database:
+   `docker compose exec -e DB_NAME=securelearn_restore_test backend python manage.py verify_audit_chain`
+   (add `--anchor '<latest anchor JSON>'` to check it against the last signed anchor), then
+   `docker compose exec postgres sh -c 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)" psql -U postgres -c "DROP DATABASE securelearn_restore_test"'`.
+3. Record the date, backup file, operator, duration and result in the restore-test log. A failed test is an
+   incident (severity Medium) until a successful test is recorded.
+
+## Full restore (data loss, host loss, corruption)
+
+1. Declare the incident (`docs/ops/incident-response.md`); stop the application: `docker compose stop backend worker nginx waf`.
+2. Provision an empty data volume: `docker compose down postgres && docker volume rm securelearn_pgdata`, then
+   `docker compose up -d postgres redis` (the init scripts recreate roles, pgAudit and TLS).
+3. Restore: `deploy/backup/restore.sh <dump.gpg> --production-empty` (refuses to run if the database is not empty).
+   The init scripts have already created `pgaudit`, so the extension step is a no-op. Everything else is restored
+   as `lms_migrate`, the same as in the restore test.
+4. Run `docker compose up -d migrate pgaudit-grants` (re-applies grants and pgAudit object auditing), then
+   `docker compose exec backend python manage.py verify_audit_chain`.
+5. Start the application, run the smoke test, record the data-loss window, and notify the Data Protection Officer if
+   personal data was lost or exposed (72-hour clock, see incident response).
+
+## Point-in-time recovery (e.g. a bad migration or malicious delete at 14:05)
+
+1. Stop the application and postgres. Move the damaged `pgdata` volume aside (keep it for forensics).
+2. Decrypt the newest **base backup before the target time** and extract it into a fresh `pgdata` volume:
+   `gpg -d base-<ts>.tar.gz.gpg | tar -xz -C <volume>/` (also extract `pg_wal.tar.gz` inside it into `pg_wal/`).
+3. Decrypt the needed WAL segments from `wal/*.gz.gpg` into the volume directory `/restore-wal` (gunzip each).
+4. In the data directory create `recovery.signal` and set (in `postgresql.auto.conf`):
+   `restore_command = 'cp /restore-wal/%f %p'`, `recovery_target_time = '2026-11-17 14:04:00+00'`,
+   `recovery_target_action = 'promote'`.
+5. Start postgres, watch the log until recovery completes, verify the data and `verify_audit_chain`, then remove
+   the recovery settings, run a new base backup immediately, and resume service.
+
+## Key custody
+
+* Backup private key: two custodians each hold a share (Shamir via `ssss`/paper), stored in separate locked places.
+  Test decryption of one recent backup every term during the restore test.
+* The field-encryption keys (`docs/ops/key-rotation.md`) are **not** in the backup. They live in Vault; Vault's own
+  snapshots are backed up separately and encrypted. Without the keys, `*_enc` columns in a restored database are
+  unreadable, so restoring Vault is part of the full-restore drill.

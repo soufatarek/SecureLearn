@@ -1,0 +1,21 @@
+# /etc/crowdsec/acquis.yaml  - CrowdSec alternative to Fail2ban.
+# Install:  cscli collections install crowdsecurity/nginx crowdsecurity/linux crowdsecurity/sshd crowdsecurity/http-cve
+# Bouncer:  apt install crowdsec-firewall-bouncer-iptables   (blocks in the DOCKER-USER/INPUT chains)
+# For Cloudflare-fronted traffic also install the cloudflare-bouncer so decisions apply at the edge.
+filenames:
+  - /var/log/auth.log
+labels:
+  type: syslog
+---
+source: docker
+container_name_regexp:
+  - ".*nginx.*"
+  - ".*waf.*"
+labels:
+  type: nginx
+---
+source: docker
+container_name_regexp:
+  - ".*backend.*"
+labels:
+  type: syslog

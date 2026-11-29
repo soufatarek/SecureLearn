@@ -1,0 +1,42 @@
+[
+ {
+  "RuleID": "generic-api-key",
+  "Description": "Detected a Generic API Key, potentially exposing access to various services and sensitive operations.",
+  "StartLine": 15,
+  "EndLine": 15,
+  "StartColumn": 2,
+  "EndColumn": 42,
+  "Match": "PASSWORD = \"REDACTED\"",
+  "Secret": "REDACTED",
+  "File": "/src/backend/apps/accounts/tests/test_api_helpers.py",
+  "SymlinkFile": "",
+  "Commit": "",
+  "Entropy": 3.7534344,
+  "Author": "",
+  "Email": "",
+  "Date": "",
+  "Message": "",
+  "Tags": [],
+  "Fingerprint": "/src/backend/apps/accounts/tests/test_api_helpers.py:generic-api-key:15"
+ },
+ {
+  "RuleID": "generic-api-key",
+  "Description": "Detected a Generic API Key, potentially exposing access to various services and sensitive operations.",
+  "StartLine": 16,
+  "EndLine": 16,
+  "StartColumn": 2,
+  "EndColumn": 44,
+  "Match": "NEW_PASSWORD = \"REDACTED\"",
+  "Secret": "REDACTED",
+  "File": "/src/backend/apps/accounts/tests/test_api_helpers.py",
+  "SymlinkFile": "",
+  "Commit": "",
+  "Entropy": 3.9500637,
+  "Author": "",
+  "Email": "",
+  "Date": "",
+  "Message": "",
+  "Tags": [],
+  "Fingerprint": "/src/backend/apps/accounts/tests/test_api_helpers.py:generic-api-key:16"
+ }
+]

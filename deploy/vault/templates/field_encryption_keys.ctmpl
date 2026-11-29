@@ -1,0 +1,2 @@
+{{- /* KV v2 path secret/securelearn/field-keys; field "keys" = "k1:<base64>,k2:<base64>" (comma separated, no newline) */ -}}
+{{- with secret "secret/data/securelearn/field-keys" -}}{{ .Data.data.keys }}{{- end -}}

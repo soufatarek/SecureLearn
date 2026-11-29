@@ -1,0 +1,7 @@
+Contact: mailto:security@securelearn.invalid
+Expires: 2027-10-24T00:00:00.000Z
+Preferred-Languages: en, ar
+Canonical: https://securelearn.invalid/.well-known/security.txt
+Policy: https://securelearn.invalid/security-policy
+# RFC 9116. Renew the Expires date at least annually (access-review runbook, docs/ops/access-review.md).
+# Report suspected personal-data breaches immediately: the 72-hour regulator clock may already be running.

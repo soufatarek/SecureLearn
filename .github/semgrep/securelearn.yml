@@ -1,0 +1,79 @@
+# Path filters are unanchored FILE globs. Run from the repository root (`semgrep scan ... .`):
+# with explicit target dirs Semgrep matches include patterns relative to each target, which silently
+# disabled every rule here before. Verified by planting violations (see docs/SPEC.md D23).
+rules:
+  - id: securelearn-no-raw-sql
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Raw SQL is banned in app code (SPEC R-SQL): use the Django ORM. raw(), extra(),
+      RawSQL and cursor access are only allowed in apps/core, migrations and tests.
+    pattern-either:
+      - pattern: $Q.raw(...)
+      - pattern: $Q.extra(...)
+      - pattern: RawSQL(...)
+      - pattern: $C.cursor(...)
+      - pattern: $C.execute(...)
+      - pattern: $C.executemany(...)
+    paths:
+      include:
+        - "**/backend/apps/**/*.py"
+      exclude:
+        - "**/backend/apps/core/**"
+        - "**/migrations/**"
+        - "**/tests/**"
+        # Reviewed exceptions are marked inline with "# nosemgrep -- <reason>" (e.g. the audit-chain
+        # advisory lock in apps/audit/services.py), never by excluding whole files.
+
+  - id: securelearn-no-mark-safe
+    languages: [python]
+    severity: ERROR
+    message: mark_safe() is banned (SPEC R-HTML). Store rich text in SanitisedHTMLField.
+    pattern-either:
+      - pattern: mark_safe(...)
+      - pattern: django.utils.safestring.mark_safe(...)
+    paths:
+      include: ["**/backend/apps/**/*.py"]
+      exclude: ["**/tests/**"]
+
+  - id: securelearn-no-server-side-fetch-of-user-url
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Server must never fetch a user-supplied URL (SPEC R-NOFETCH). Only fixed, allow-listed
+      URLs (HIBP, Turnstile) may be requested; add a justified nosemgrep comment if this is one.
+    pattern-either:
+      - pattern: requests.$M(...)
+      - pattern: urllib.request.urlopen(...)
+      - pattern: httpx.$M(...)
+    paths:
+      include: ["**/backend/apps/**/*.py"]
+      exclude:
+        - "**/tests/**"
+        # Reviewed exceptions (fixed HIBP / Turnstile URLs) carry an inline "# nosemgrep -- <reason>".
+
+  - id: securelearn-no-dangerously-set-inner-html
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: dangerouslySetInnerHTML is banned. Use <SafeHtml html=... /> (DOMPurify).
+    pattern-either:
+      - pattern: <$EL dangerouslySetInnerHTML={...} />
+      - pattern: <$EL dangerouslySetInnerHTML={...}>...</$EL>
+      - pattern: $X.innerHTML = ...
+      - pattern: $X.outerHTML = ...
+      - pattern: $X.insertAdjacentHTML(...)
+      - pattern: document.write(...)
+    paths:
+      include: ["**/frontend/src/**/*.ts", "**/frontend/src/**/*.tsx", "**/frontend/src/**/*.js"]
+      exclude: ["**/frontend/src/test/**", "**/*.test.ts", "**/*.test.tsx"]
+
+  - id: securelearn-no-web-storage-for-secrets
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: No tokens or personal data in localStorage/sessionStorage.
+    pattern-either:
+      - pattern: localStorage.setItem(...)
+      - pattern: sessionStorage.setItem(...)
+    paths:
+      include: ["**/frontend/src/**/*.ts", "**/frontend/src/**/*.tsx", "**/frontend/src/**/*.js"]
+      exclude: ["**/frontend/src/test/**", "**/*.test.ts", "**/*.test.tsx"]

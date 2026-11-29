@@ -1,0 +1,9 @@
+[Unit]
+Description=SecureLearn weekly physical base backup
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/securelearn/deploy/backup/base-backup.sh
+NoNewPrivileges=yes
+PrivateTmp=yes

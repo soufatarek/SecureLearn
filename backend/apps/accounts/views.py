@@ -1,0 +1,451 @@
+"""Authentication API (/api/v1/auth/). See docs/SPEC.md 8.1.
+
+Access classes (reviewed exceptions to the deny-by-default RBAC rule, R-PERM):
+* PUBLIC (AllowAny): login, MFA login steps, password reset. CSRF is still enforced by
+  StrictSessionAuthentication and every one is throttled (scope "auth").
+* SELF (IsActiveUser): everything else; always acts on request.user, never on a client id
+  (session/factor ids are looked up inside the user's own rows, so others' ids yield 404).
+* Enrolment-only session (MFA_REQUIRED_FOR_STAFF, SPEC 8.1): a staff account without a factor
+  gets 403 ``mfa_required`` from IsActiveUser everywhere except the views marked
+  ``mfa_enrolment_allowed = True`` below, which are exactly what /account/security needs.
+
+Failure paths that update lockout counters RETURN their response instead of raising:
+ATOMIC_REQUESTS would roll the counters back if an exception escaped the view.
+"""
+
+from __future__ import annotations
+
+from django.conf import settings
+from django.contrib.auth import update_session_auth_hash
+from django.db import transaction
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.exceptions import AuthenticationFailed, NotFound, ValidationError
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from webauthn.helpers import base64url_to_bytes, bytes_to_base64url
+
+from apps.accounts.models import MfaFactor, MfaType, User, UserProfile, UserSession, UserStatus
+from apps.accounts.serializers import (
+    LoginSerializer,
+    MfaFactorSerializer,
+    PasswordChangeSerializer,
+    PasswordResetConfirmSerializer,
+    PasswordResetRequestSerializer,
+    ProfileUpdateSerializer,
+    ReauthSerializer,
+    SessionSerializer,
+    TotpCodeSerializer,
+    TotpConfirmSerializer,
+    WebAuthnCredentialSerializer,
+    WebAuthnRegisterSerializer,
+    mask_national_id,
+)
+from apps.accounts.services import auth as auth_service
+from apps.accounts.services import mfa as mfa_service
+from apps.accounts.services import notifications, passwords
+from apps.accounts.services.sessions import current_session_id, end_session, revoke_user_sessions
+from apps.accounts.throttles import auth_throttle_classes
+from apps.audit.services import Outcome, record
+from apps.core.exceptions import Conflict, error_body
+from apps.rbac.permissions import IsActiveUser
+from apps.rbac.services import describe_access
+
+GENERIC_LOGIN_ERROR = "Invalid email or password."
+
+
+def _error(request, code: str, message: str, http_status: int = 400, fields=None) -> Response:
+    return Response(error_body(code, message, getattr(request, "request_id", None), fields), status=http_status)
+
+
+def _locked_response(request) -> Response:
+    return _error(request, "locked", "Too many attempts. Try again later.", http_status=429)
+
+
+def _reauth_failure(request, user: User, password: str, action: str, object_type: str, object_id,
+                    field: str = "password") -> Response | None:
+    """Step-up check for a session holder: None when the password is right, else the response to
+    RETURN (lockout counters must not be rolled back by raising).
+
+    The user's own row is locked and its lockout fields reloaded first: request.user was loaded
+    before any parallel step-up attempt failed, so without this N parallel guesses would all pass
+    is_locked() and get past the threshold."""
+    auth_service.lock_and_refresh_lockout(user)
+    if auth_service.is_locked(user):
+        return _locked_response(request)
+    if user.check_password(password):
+        return None
+    auth_service.register_failure(user, user.email)
+    record(action, request=request, outcome=Outcome.DENIED, object_type=object_type, object_id=object_id)
+    return _error(request, "validation_error", "Invalid input.", fields={field: ["Incorrect password."]})
+
+
+class PublicAuthView(APIView):
+    permission_classes = [AllowAny]  # PUBLIC by design: pre-authentication endpoint
+    throttle_classes = auth_throttle_classes()
+    throttle_scope = "auth"
+
+
+class SelfView(APIView):
+    permission_classes = [IsActiveUser]  # SELF: acts on request.user only
+
+
+class SelfAuthView(SelfView):
+    throttle_classes = auth_throttle_classes()
+    throttle_scope = "auth"
+
+
+# --------------------------------------------------------------------------- login
+def _invalid_login(request, email: str, user: User | None) -> Response:
+    locked = bool(user and auth_service.is_locked(user))
+    was_locked = locked
+    auth_service.register_failure(None if locked else user, email)
+    if user is not None and not was_locked and auth_service.is_locked(user):
+        record("auth.lockout", request=request, actor=user, object_type="user", object_id=user.pk,
+               outcome=Outcome.DENIED)
+    record("auth.login", request=request, actor=user if user else None, outcome=Outcome.DENIED)
+    fields = {"captcha_required": True} if auth_service.captcha_required(email) else None
+    return _error(request, "invalid_credentials", GENERIC_LOGIN_ERROR, fields=fields)
+
+
+class LoginView(PublicAuthView):
+    def post(self, request):
+        data = LoginSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        email = User.objects.normalize_email(data.validated_data["email"])
+        password = data.validated_data["password"]
+        ip = getattr(request, "client_ip", None)
+
+        if auth_service.captcha_required(email) and not auth_service.check_captcha(
+                data.validated_data.get("turnstile_token"), ip):
+            record("auth.login", request=request, outcome=Outcome.DENIED)
+            return _error(request, "captcha_required", "Please complete the CAPTCHA and try again.",
+                          fields={"captcha_required": True})
+
+        # Exact match on the normalised address, the same string the CAPTCHA counter is keyed on.
+        # iexact (SQL UPPER) would also fold look-alikes such as U+017F onto a real account.
+        # No select_for_update here on purpose: a row lock held across Argon2 makes concurrent
+        # logins for an existing e-mail queue up (timing oracle, SPEC 8.1) and lets one address
+        # tie up every worker. check_credentials re-reads the lock after hashing instead.
+        user = User.objects.filter(email=email).first()
+        if not auth_service.check_credentials(user, password):
+            return _invalid_login(request, email, user)
+
+        methods = sorted({f.type.lower() for f in user.mfa_factors.all()})
+        if methods:
+            auth_service.begin_preauth(request, user)
+            record("auth.login.password", request=request, actor=user, object_type="user", object_id=user.pk)
+            return Response({"mfa_required": True, "methods": methods})
+
+        auth_service.finish_login(request, user)
+        record("auth.login", request=request, actor=user, object_type="user", object_id=user.pk)
+        enrol = bool(settings.MFA_REQUIRED_FOR_STAFF and auth_service.is_staff_user(user))
+        return Response({"mfa_required": False, "mfa_enrolment_required": enrol})
+
+
+class _MfaLoginView(PublicAuthView):
+    """Shared helpers for the second step. Requires a live pre-auth state in the session."""
+
+    def preauth_user(self, request) -> User:
+        user = auth_service.get_preauth_user(request)
+        if user is None:
+            raise AuthenticationFailed("Sign in again.")
+        return user
+
+    def failed(self, request, user: User) -> Response:
+        auth_service.register_failure(user, user.email)
+        dropped = auth_service.note_preauth_failure(request)
+        if auth_service.is_locked(user):
+            auth_service.drop_preauth(request)
+            dropped = True
+            record("auth.lockout", request=request, actor=user, object_type="user", object_id=user.pk,
+                   outcome=Outcome.DENIED)
+        record("auth.mfa", request=request, actor=user, object_type="user", object_id=user.pk,
+               outcome=Outcome.DENIED)
+        return _error(request, "invalid_credentials", "Invalid or expired code.",
+                      fields={"restart_login": dropped})
+
+    def succeeded(self, request, user: User) -> Response:
+        auth_service.finish_login(request, user)
+        record("auth.mfa", request=request, actor=user, object_type="user", object_id=user.pk)
+        record("auth.login", request=request, actor=user, object_type="user", object_id=user.pk)
+        return Response({"mfa_required": False})
+
+
+class LoginTotpView(_MfaLoginView):
+    def post(self, request):
+        user = self.preauth_user(request)
+        data = TotpCodeSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        if mfa_service.verify_user_totp(user, data.validated_data["code"]) is None:
+            return self.failed(request, user)
+        return self.succeeded(request, user)
+
+
+class LoginWebAuthnOptionsView(_MfaLoginView):
+    def post(self, request):
+        user = self.preauth_user(request)
+        try:
+            options, challenge = mfa_service.authentication_options(user)
+        except mfa_service.MfaError:
+            raise ValidationError({"non_field_errors": ["Passkeys are not set up for this account."]}) from None
+        request.session[auth_service.WEBAUTHN_CHALLENGE_KEY] = bytes_to_base64url(challenge)
+        return Response({"options": options})
+
+
+class LoginWebAuthnVerifyView(_MfaLoginView):
+    def post(self, request):
+        user = self.preauth_user(request)
+        data = WebAuthnCredentialSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        raw = request.session.pop(auth_service.WEBAUTHN_CHALLENGE_KEY, None)  # one attempt per challenge
+        if not raw:
+            raise ValidationError({"non_field_errors": ["Request passkey options first."]})
+        try:
+            mfa_service.verify_authentication(user, data.validated_data["credential"], base64url_to_bytes(raw))
+        except (mfa_service.MfaError, ValueError):
+            return self.failed(request, user)
+        return self.succeeded(request, user)
+
+
+# --------------------------------------------------------------------------- logout / me / profile
+class LogoutView(SelfView):
+    mfa_enrolment_allowed = True  # enrolment page needs it (SPEC 8.1)
+    def post(self, request):
+        record("auth.logout", request=request, object_type="user", object_id=request.user.pk)
+        end_session(request)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class MeView(SelfView):
+    mfa_enrolment_allowed = True  # enrolment page needs it (SPEC 8.1)
+    def get(self, request):
+        user = request.user
+        enrol = bool(settings.MFA_REQUIRED_FOR_STAFF and not user.mfa_enabled and auth_service.is_staff_user(user))
+        # An enrolment-only session gets no roles/permissions; the SPA sends it to /account/security.
+        access = {"roles": [], "permissions": []} if enrol else describe_access(user)
+        return Response({"id": str(user.pk), "email": user.email, "full_name": user.full_name,
+                         "mfa_enabled": user.mfa_enabled, "mfa_enrolment_required": enrol, **access})
+
+
+def _profile_payload(user) -> dict:
+    profile = UserProfile.objects.filter(user=user).first()
+    dob = profile.date_of_birth if profile else None
+    return {
+        "full_name": user.full_name,
+        "phone": (profile.phone if profile else "") or "",
+        "address": (profile.address if profile else "") or "",
+        "national_id": mask_national_id(profile.national_id if profile else None),  # last 4 only
+        "date_of_birth": dob.isoformat() if dob else None,  # read-only
+    }
+
+
+class ProfileView(SelfView):
+    def get(self, request):
+        return Response(_profile_payload(request.user))
+
+    def patch(self, request):
+        data = ProfileUpdateSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        profile, _ = UserProfile.objects.get_or_create(user=request.user)
+        for field, value in data.validated_data.items():
+            setattr(profile, field, value)
+        profile.save()
+        record("profile.update", request=request, object_type="user", object_id=request.user.pk)
+        return Response(_profile_payload(request.user))
+
+
+# --------------------------------------------------------------------------- passwords
+class PasswordChangeView(SelfAuthView):
+    mfa_enrolment_allowed = True  # enrolment page needs it (SPEC 8.1)
+    def post(self, request):
+        data = PasswordChangeSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        user = request.user
+        current, new = data.validated_data["current_password"], data.validated_data["new_password"]
+        denied = _reauth_failure(request, user, current, "auth.password_change", "user", user.pk,
+                                 field="current_password")
+        if denied is not None:
+            return denied
+        if new == current:
+            raise ValidationError({"new_password": ["Choose a password different from the current one."]})
+        passwords.check_new_password(new, user)
+        passwords.set_user_password(user, new)
+        revoke_user_sessions(user, except_session_id=current_session_id(request))
+        update_session_auth_hash(request, user)  # keeps this session valid; rotates its key
+        auth_service.sync_registry_key(request)
+        notifications.enqueue_security_email(user.pk, "password_changed")
+        record("auth.password_change", request=request, object_type="user", object_id=user.pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PasswordResetRequestView(PublicAuthView):
+    def post(self, request):
+        data = PasswordResetRequestSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        email = User.objects.normalize_email(data.validated_data["email"])
+        user = User.objects.filter(email=email, status=UserStatus.ACTIVE).first()
+        if user is not None:
+            notifications.enqueue_reset_email(user.pk)  # task mints the token; nothing secret in the queue
+        record("auth.password_reset.request", request=request)  # no e-mail/identity in the row
+        return Response({}, status=status.HTTP_202_ACCEPTED)  # identical for known and unknown addresses
+
+
+class PasswordResetConfirmView(PublicAuthView):
+    def post(self, request):
+        data = PasswordResetConfirmSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        try:
+            user = passwords.consume_reset_token(data.validated_data["token"], data.validated_data["new_password"])
+        except ValidationError:
+            record("auth.password_reset.confirm", request=request, outcome=Outcome.DENIED)
+            raise
+        revoke_user_sessions(user)
+        auth_service.clear_failures(user)
+        notifications.enqueue_security_email(user.pk, "password_changed")
+        record("auth.password_reset.confirm", request=request, actor=user, object_type="user", object_id=user.pk)
+        return Response({}, status=status.HTTP_200_OK)
+
+
+# --------------------------------------------------------------------------- sessions
+def _active_sessions(user):
+    return UserSession.objects.filter(user=user, revoked_at__isnull=True, expires_at__gt=timezone.now())
+
+
+class SessionListView(SelfView):
+    mfa_enrolment_allowed = True  # enrolment page needs it (SPEC 8.1)
+    def get(self, request):
+        rows = _active_sessions(request.user).order_by("-created_at", "id")
+        ctx = {"current_session_id": current_session_id(request)}
+        return Response(SessionSerializer(rows, many=True, context=ctx).data)
+
+
+class SessionDetailView(SelfView):
+    mfa_enrolment_allowed = True  # enrolment page needs it (SPEC 8.1)
+    def delete(self, request, pk):
+        row = _active_sessions(request.user).filter(pk=pk).first()  # own rows only: others' ids are 404
+        if row is None:
+            raise NotFound()
+        is_current = str(row.pk) == current_session_id(request)
+        record("auth.session.revoke", request=request, object_type="session", object_id=row.pk)
+        if is_current:
+            end_session(request)
+        else:
+            row.revoked_at = timezone.now()
+            row.save(update_fields=["revoked_at", "updated_at"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class SessionRevokeOthersView(SelfView):
+    mfa_enrolment_allowed = True  # enrolment page needs it (SPEC 8.1)
+    def post(self, request):
+        count = revoke_user_sessions(request.user, except_session_id=current_session_id(request))
+        record("auth.session.revoke_others", request=request, object_type="user", object_id=request.user.pk)
+        return Response({"revoked": count})
+
+
+# --------------------------------------------------------------------------- MFA management
+def _mfa_changed(request, user: User, action: str, factor_id) -> None:
+    user.mfa_enabled = user.mfa_factors.exists()
+    user.save(update_fields=["mfa_enabled", "updated_at"])
+    revoke_user_sessions(user, except_session_id=current_session_id(request))
+    auth_service.rotate_current_session(request)
+    notifications.enqueue_security_email(user.pk, "mfa_changed")
+    record(action, request=request, object_type="mfa_factor", object_id=factor_id)
+
+
+class FactorListView(SelfView):
+    mfa_enrolment_allowed = True  # enrolment page needs it (SPEC 8.1)
+    def get(self, request):
+        rows = request.user.mfa_factors.order_by("created_at", "id")
+        return Response(MfaFactorSerializer(rows, many=True).data)
+
+
+class TotpSetupView(SelfAuthView):
+    mfa_enrolment_allowed = True  # enrolment page needs it (SPEC 8.1)
+    def post(self, request):
+        user = request.user
+        if user.mfa_factors.filter(type=MfaType.TOTP).exists():
+            raise Conflict("An authenticator app is already set up. Remove it first.")
+        secret = mfa_service.new_totp_secret()
+        request.session[mfa_service.TOTP_PENDING_KEY] = secret  # server-side session, until confirmed
+        record("mfa.totp.setup", request=request, object_type="user", object_id=user.pk)
+        return Response({"otpauth_uri": mfa_service.provisioning_uri(user, secret), "secret": secret})
+
+
+class TotpConfirmView(SelfAuthView):
+    mfa_enrolment_allowed = True  # enrolment page needs it (SPEC 8.1)
+    def post(self, request):
+        user = request.user
+        data = TotpConfirmSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        denied = _reauth_failure(request, user, data.validated_data["password"], "mfa.totp.enrol", "user", user.pk)
+        if denied is not None:
+            return denied
+        secret = request.session.get(mfa_service.TOTP_PENDING_KEY)
+        if not secret:
+            raise ValidationError({"code": ["Start the authenticator setup first."]})
+        if not mfa_service.check_totp(f"pending:{user.pk}", secret, data.validated_data["code"]):
+            record("mfa.totp.enrol", request=request, outcome=Outcome.DENIED, object_type="user", object_id=user.pk)
+            return _error(request, "validation_error", "Invalid input.", fields={"code": ["Invalid or expired code."]})
+        with transaction.atomic():
+            factor = MfaFactor.objects.create(user=user, type=MfaType.TOTP, secret=secret)
+            request.session.pop(mfa_service.TOTP_PENDING_KEY, None)
+            _mfa_changed(request, user, "mfa.totp.enrol", factor.pk)
+        return Response(MfaFactorSerializer(factor).data, status=status.HTTP_201_CREATED)
+
+
+class WebAuthnRegisterOptionsView(SelfAuthView):
+    mfa_enrolment_allowed = True  # enrolment page needs it (SPEC 8.1)
+    def post(self, request):
+        if request.user.mfa_factors.filter(type=MfaType.WEBAUTHN).count() >= mfa_service.MAX_WEBAUTHN_FACTORS:
+            raise Conflict("Too many passkeys registered.")
+        options, challenge = mfa_service.registration_options(request.user)
+        request.session[mfa_service.WEBAUTHN_REG_KEY] = bytes_to_base64url(challenge)
+        return Response({"options": options})
+
+
+class WebAuthnRegisterVerifyView(SelfAuthView):
+    mfa_enrolment_allowed = True  # enrolment page needs it (SPEC 8.1)
+    def post(self, request):
+        user = request.user
+        data = WebAuthnRegisterSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        denied = _reauth_failure(request, user, data.validated_data["password"], "mfa.webauthn.enrol", "user",
+                                 user.pk)
+        if denied is not None:
+            return denied
+        raw = request.session.pop(mfa_service.WEBAUTHN_REG_KEY, None)
+        if not raw:
+            raise ValidationError({"non_field_errors": ["Request passkey options first."]})
+        try:
+            factor = mfa_service.verify_registration(user, data.validated_data["credential"], base64url_to_bytes(raw))
+        except (mfa_service.MfaError, ValueError):
+            record("mfa.webauthn.enrol", request=request, outcome=Outcome.DENIED, object_type="user",
+                   object_id=user.pk)
+            return _error(request, "validation_error", "Invalid input.",
+                          fields={"non_field_errors": ["The passkey could not be verified."]})
+        _mfa_changed(request, user, "mfa.webauthn.enrol", factor.pk)
+        return Response(MfaFactorSerializer(factor).data, status=status.HTTP_201_CREATED)
+
+
+class FactorDetailView(SelfAuthView):
+    def delete(self, request, pk):
+        user = request.user
+        data = ReauthSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        factor = user.mfa_factors.filter(pk=pk).first()  # own factors only
+        if factor is None:
+            raise NotFound()
+        denied = _reauth_failure(request, user, data.validated_data["password"], "mfa.remove", "mfa_factor",
+                                 factor.pk)
+        if denied is not None:
+            return denied
+        if auth_service.is_staff_user(user) and user.mfa_factors.count() <= 1:
+            raise Conflict("Staff accounts must keep at least one multi-factor method.")
+        factor_id = factor.pk
+        with transaction.atomic():
+            factor.delete()
+            _mfa_changed(request, user, "mfa.remove", factor_id)
+        return Response(status=status.HTTP_204_NO_CONTENT)

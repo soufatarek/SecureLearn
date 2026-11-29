@@ -1,0 +1,421 @@
+# SecureLearn LMS - local/on-prem stack.
+#   sh deploy/scripts/init-secrets.sh          # once: generates ./secrets (git-ignored) incl. Postgres TLS CA
+#   docker compose up -d --build               # https://localhost:8443
+#   docker compose --profile test run --rm test    # backend tests against PostgreSQL 16
+#
+# Optional profiles (see docs/ops/):
+#   waf      ModSecurity + OWASP CRS 4 in front of nginx          (docs/ops/deploy.md)
+#   edge     cloudflared tunnel, token from secrets/cloudflared_token
+#   vault    Vault Agent rendering secrets into a tmpfs volume    (docs/ops/vault.md)
+#   logging  Loki + Promtail                                      (docs/ops/logging-siem.md)
+#   mail     LOCAL ONLY Mailpit catcher: EMAIL_HOST=mailpit EMAIL_PORT=1025 EMAIL_USE_TLS=false docker compose --profile mail up -d
+#            then read security emails at http://localhost:8025
+#   test     backend tests on PostgreSQL
+#
+# Networks: edge (fixed 172.31.250.0/24: nginx, waf, cloudflared) -> app (internal:
+# nginx/waf<->backend) -> data (internal, no internet route: backend/worker<->postgres/redis).
+# "egress" gives the backend/worker outbound access for HIBP, SMTP and Turnstile only; restrict
+# it with the host egress allow-list (deploy/hardening/egress-allowlist.sh). No database or Redis
+# port is published. The fixed edge addresses of cloudflared (.2) and waf (.3) are the only peers
+# nginx trusts for CF-Connecting-IP (deploy/nginx/nginx.conf).
+
+name: securelearn
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+x-backend-env: &backend-env
+  DJANGO_SETTINGS_MODULE: config.settings.prod
+  DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,backend}
+  DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-https://localhost:8443}
+  DB_HOST: postgres
+  DB_NAME: securelearn
+  DB_USER: lms_app
+  DB_PASSWORD_FILE: /run/secrets/db_app_password
+  DB_SSLMODE: ${DB_SSLMODE:-verify-full}       # certificate chain AND hostname ("postgres") are verified
+  DB_SSLROOTCERT: /run/secrets/pg_ca_cert
+  REDIS_HOST: redis
+  TRUSTED_PROXY_IPS: 172.31.251.4          # nginx on the app network; keep in sync with its ipv4_address
+  GUNICORN_FORWARDED_ALLOW_IPS: 172.31.251.4
+  FIELD_ENCRYPTION_ACTIVE_KEY: ${FIELD_ENCRYPTION_ACTIVE_KEY:-k1}
+  HIBP_ENABLED: ${HIBP_ENABLED:-true}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  EMAIL_HOST: ${EMAIL_HOST:-localhost}
+  EMAIL_PORT: ${EMAIL_PORT:-587}
+  EMAIL_USE_TLS: ${EMAIL_USE_TLS:-true}   # false only with the local mail profile below
+  TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-1x00000000000000000000AA}   # public; Cloudflare always-pass test key
+  # Local default: the hostname Cloudflare's test secret reports. deploy/compose/prod.yml removes this default.
+  TURNSTILE_EXPECTED_HOSTNAMES: ${TURNSTILE_EXPECTED_HOSTNAMES:-example.com}
+  TURNSTILE_ALLOW_TEST_CONFIG: "true"   # LOCAL ONLY: accepts the test secret above; deploy/compose/prod.yml forces false
+
+x-backend-secrets: &backend-secrets
+  - db_app_password
+  - pg_ca_cert
+  - redis_password
+  - django_secret_key
+  - field_encryption_keys
+  - turnstile_secret_key
+
+services:
+  postgres:
+    build:
+      context: .
+      dockerfile: deploy/postgres/Dockerfile      # postgres 16 + pgAudit + TLS bootstrap
+    image: securelearn-postgres:local
+    <<: *hardening
+    read_only: false            # the entrypoint writes PGDATA/run files
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    environment:
+      POSTGRES_DB: securelearn
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_superuser_password
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
+    command:
+      - postgres
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - hba_file=/etc/securelearn/pg_hba.conf          # hostssl + scram only
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/var/lib/postgresql-tls/server.crt
+      - -c
+      - ssl_key_file=/var/lib/postgresql-tls/server.key
+      - -c
+      - ssl_ca_file=/var/lib/postgresql-tls/ca.crt
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
+      - -c
+      - shared_preload_libraries=pgaudit
+      - -c
+      - pgaudit.log=ddl,role                           # all DDL and role/privilege changes
+      - -c
+      - pgaudit.role=pgaudit_auditor                   # object audit: sensitive tables (pgaudit-grants.sql)
+      - -c
+      - pgaudit.log_parameter=off                      # never write bound values (PII/secrets) to the log
+      - -c
+      - pgaudit.log_catalog=off
+      - -c
+      - log_connections=on
+      - -c
+      - log_disconnections=on
+      - -c
+      - log_statement=ddl
+      - -c
+      - log_line_prefix=%m [%p] %u@%d
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=/usr/local/bin/wal-archive.sh %p %f
+      - -c
+      - archive_timeout=300
+    secrets:
+      - db_superuser_password
+      - db_migrate_password
+      - db_app_password
+      - db_readonly_password
+      - db_audit_password
+      - pg_server_key
+      - pg_server_cert
+      - pg_ca_cert
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - wal_archive:/wal-archive
+      - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /var/lib/postgresql-tls:mode=0700
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d securelearn"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    <<: *hardening
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]   # entrypoint drops to the redis user
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$(cat /run/secrets/redis_password)\" --save '' --appendonly no --protected-mode yes"]
+    secrets: [redis_password]
+    tmpfs: [/data]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$(cat /run/secrets/redis_password)\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:                       # one-shot: schema owner applies migrations + RBAC catalogue
+    build: ./backend
+    image: securelearn-backend:local
+    <<: *hardening
+    restart: "no"
+    environment:
+      <<: *backend-env
+      DB_USER: lms_migrate
+      DB_PASSWORD_FILE: /run/secrets/db_migrate_password
+    command: ["sh", "-c", "python manage.py migrate --noinput && python manage.py sync_rbac"]
+    secrets: [db_migrate_password, pg_ca_cert, redis_password, django_secret_key, field_encryption_keys, turnstile_secret_key]
+    tmpfs: [/tmp]
+    networks: [data]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+  pgaudit-grants:                # one-shot: enables pgAudit object logging on the sensitive tables
+    image: securelearn-postgres:local
+    <<: *hardening
+    restart: "no"
+    user: "999:999"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        PGPASSWORD="$$(cat /run/secrets/db_migrate_password)" psql -v ON_ERROR_STOP=1
+        "host=postgres dbname=securelearn user=lms_migrate sslmode=verify-full sslrootcert=/run/secrets/pg_ca_cert"
+        -f /sql/pgaudit-grants.sql
+    secrets: [db_migrate_password, pg_ca_cert]
+    volumes:
+      - ./deploy/postgres/pgaudit-grants.sql:/sql/pgaudit-grants.sql:ro
+    tmpfs: [/tmp]
+    networks: [data]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  backend:
+    image: securelearn-backend:local
+    <<: *hardening
+    environment: *backend-env
+    secrets: *backend-secrets
+    tmpfs: [/tmp]
+    networks: [app, data, egress]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+  worker:
+    image: securelearn-backend:local
+    <<: *hardening
+    environment: *backend-env
+    # Embedded beat (-B) is fine for a single worker replica; move beat to its own service if the worker is scaled.
+    # Schedule file lives on tmpfs because the container is read_only.
+    command: ["celery", "-A", "config", "worker", "-B", "-s", "/tmp/celerybeat-schedule", "--loglevel=INFO", "--concurrency=2"]
+    secrets: *backend-secrets
+    tmpfs: [/tmp]
+    networks: [data, egress]
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+  nginx:
+    build:
+      context: .
+      dockerfile: deploy/nginx/Dockerfile
+    image: securelearn-nginx:local
+    <<: *hardening
+    environment:
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-1x00000000000000000000AA}   # public site key -> /turnstile-site-key (not a secret)
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx/rendered
+    tmpfs:
+      - /tmp
+      - /etc/nginx/rendered:uid=101,gid=101,mode=0755
+    volumes:
+      # Only the origin cert/key (Cloudflare Origin CA in production); never the whole tls/ dir (holds Postgres keys).
+      # create_host_path: false -> fail fast if missing instead of Docker creating an empty directory.
+      - type: bind
+        source: ./secrets/tls/origin.crt
+        target: /etc/nginx/tls/origin.crt
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./secrets/tls/origin.key
+        target: /etc/nginx/tls/origin.key
+        read_only: true
+        bind: {create_host_path: false}
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8443:8443"
+    networks:
+      edge: {ipv4_address: 172.31.250.4}   # fixed so it can never take cloudflared's trusted .2
+      app: {ipv4_address: 172.31.251.4}   # fixed: the only peer the backend trusts for X-Real-IP
+    depends_on:
+      backend: {condition: service_healthy}
+
+  # ModSecurity v3 + OWASP CRS 4 reverse proxy in front of nginx (design: Tunnel -> WAF -> nginx).
+  # Local test:  docker compose --profile waf up -d   ->  https://localhost:9443
+  # Production:  point the tunnel at https://waf:8443 and unpublish nginx and waf
+  #              (docker compose -f docker-compose.yml -f deploy/compose/prod.yml ...).
+  waf:
+    profiles: ["waf"]
+    image: owasp/modsecurity-crs:4.30.0-nginx-alpine-202611160811
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    read_only: false            # the image renders its nginx config from templates at start-up
+    environment:
+      BACKEND: https://nginx:8443
+      PROXY_SSL: "on"
+      PROXY_SSL_VERIFY: "off"   # local self-signed origin cert; production overlay sets "on" with a mounted CA
+      PROXY_SSL_SERVER_NAME: "on"
+      SERVER_NAME: _
+      PORT: "8080"
+      SSL_PORT: "8443"
+      MODSEC_RULE_ENGINE: ${MODSEC_RULE_ENGINE:-On}          # DetectionOnly while tuning
+      PARANOIA: ${CRS_PARANOIA:-1}
+      BLOCKING_PARANOIA: ${CRS_PARANOIA:-1}
+      ANOMALY_INBOUND: "5"
+      ANOMALY_OUTBOUND: "4"
+      ALLOWED_METHODS: "GET HEAD POST OPTIONS PUT PATCH DELETE"   # CRS 911100; the SPA uses PUT, PATCH and DELETE
+      # The image adds permissive CORS headers by default (ACAH: * everywhere, ACAO: * on 403s); the SPA is
+      # same-origin, so an empty value makes headers-more drop them.
+      CORS_HEADER_ACCESS_CONTROL_ALLOW_HEADERS: ""
+      CORS_HEADER_403_ALLOW_ORIGIN: ""
+      CORS_HEADER_403_ALLOW_METHODS: ""
+      CORS_HEADER_403_MAX_AGE: ""
+      MODSEC_REQ_BODY_LIMIT: "1048576"
+      MODSEC_AUDIT_LOG_FORMAT: JSON
+      MODSEC_AUDIT_LOG: /dev/stdout
+      MODSEC_AUDIT_LOG_PARTS: "AHZ"   # no B/F: request/response headers would log Cookie and Set-Cookie; no bodies
+      # Believe CF-Connecting-IP only from cloudflared, then overwrite it for nginx with the verified address.
+      SET_REAL_IP_FROM: 172.31.250.2
+      REAL_IP_HEADER: CF-Connecting-IP
+      REAL_IP_PROXY_HEADER: CF-Connecting-IP
+    volumes:
+      - ./deploy/waf/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf:/etc/modsecurity.d/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf:ro
+    ports:
+      - "127.0.0.1:9443:8443"
+    networks:
+      edge: {ipv4_address: 172.31.250.3}
+    depends_on: [nginx]
+
+  mailpit:                       # profile `mail`, LOCAL ONLY: catches outgoing mail, UI on 127.0.0.1:8025
+    profiles: ["mail"]
+    image: axllent/mailpit:v1.27
+    <<: *hardening
+    environment:
+      MP_MAX_MESSAGES: "500"
+    tmpfs: [/tmp]
+    ports:
+      - "127.0.0.1:8025:8025"
+    networks: [egress]
+
+  cloudflared:                   # outbound-only tunnel: no inbound port on the router. Profile `edge`.
+    profiles: ["edge"]
+    image: cloudflare/cloudflared:2026.11.1
+    <<: *hardening
+    user: "65532:65532"
+    command: ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:2000", "run"]
+    environment:
+      TUNNEL_TOKEN_FILE: /run/secrets/cloudflared_token
+    secrets: [cloudflared_token]
+    networks:
+      edge: {ipv4_address: 172.31.250.2}
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:2000", "ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  vault-agent:                   # profile `vault`: renders secret files from Vault (docs/ops/vault.md)
+    profiles: ["vault"]
+    image: hashicorp/vault:1.21
+    <<: *hardening
+    user: "100:1000"
+    command: ["agent", "-config=/vault/config/agent.hcl"]
+    environment:
+      VAULT_ADDR: ${VAULT_ADDR:-https://vault.internal:8200}
+    volumes:
+      - ./deploy/vault:/vault/config:ro
+      - vault_rendered:/vault/rendered
+      - ./secrets/vault-approle:/vault/approle     # role_id + single-use secret_id, written by the deploy job
+    tmpfs: [/tmp]
+    networks: [egress]
+
+  loki:                          # profile `logging`: log store (docs/ops/logging-siem.md)
+    profiles: ["logging"]
+    image: grafana/loki:3.6.11
+    <<: *hardening
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./deploy/logging/loki.yml:/etc/loki/loki.yml:ro
+      - loki_data:/loki
+    networks: [logging]
+
+  promtail:
+    profiles: ["logging"]
+    image: grafana/promtail:3.6.11
+    <<: *hardening
+    user: "0:0"                  # must read Docker json logs; read-only mounts, no capabilities
+    command: ["-config.file=/etc/promtail/promtail.yml"]
+    volumes:
+      - ./deploy/logging/promtail.yml:/etc/promtail/promtail.yml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - promtail_positions:/tmp
+    networks: [logging]
+    depends_on: [loki]
+
+  test:                          # docker compose --profile test run --rm test
+    profiles: ["test"]
+    build:
+      context: ./backend
+      args: {INSTALL_DEV: "1"}
+    image: securelearn-backend:test
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.test
+      DB_HOST: postgres
+      DB_NAME: securelearn
+      DB_USER: postgres            # test-only: creates/drops test_securelearn and SET ROLEs to lms_app
+      DB_PASSWORD_FILE: /run/secrets/db_superuser_password
+    secrets: [db_superuser_password]
+    tmpfs: [/tmp]
+    command: ["python", "-m", "pytest", "-p", "no:cacheprovider", "-q"]
+    networks: [data]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
+          ip_range: 172.31.250.128/25   # dynamic allocation stays clear of the pinned .2/.3/.4
+  app:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.251.0/24
+          ip_range: 172.31.251.128/25   # dynamic allocation stays clear of the pinned .4
+  data: {internal: true}
+  egress: {}
+  logging: {internal: true}
+
+volumes:
+  pgdata: {}
+  wal_archive: {}
+  vault_rendered: {}
+  loki_data: {}
+  promtail_positions: {}
+
+secrets:
+  db_superuser_password: {file: ./secrets/db_superuser_password}
+  db_migrate_password: {file: ./secrets/db_migrate_password}
+  db_app_password: {file: ./secrets/db_app_password}
+  db_readonly_password: {file: ./secrets/db_readonly_password}
+  db_audit_password: {file: ./secrets/db_audit_password}
+  redis_password: {file: ./secrets/redis_password}
+  django_secret_key: {file: ./secrets/django_secret_key}
+  field_encryption_keys: {file: ./secrets/field_encryption_keys}
+  pg_server_key: {file: ./secrets/tls/pg/server.key}
+  pg_server_cert: {file: ./secrets/tls/pg/server.crt}
+  pg_ca_cert: {file: ./secrets/tls/pg/ca.crt}
+  turnstile_secret_key: {file: ./secrets/turnstile_secret_key}   # local: Cloudflare always-pass test secret
+  cloudflared_token: {file: ./secrets/cloudflared_token}   # only needed with --profile edge

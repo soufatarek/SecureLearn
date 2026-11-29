@@ -1,0 +1,40 @@
+# Promtail ships container JSON logs (nginx access log, Django security/audit events, gunicorn,
+# postgres incl. pgAudit lines, ModSecurity audit log) to Loki. No Docker socket is mounted: it
+# reads the json-file logs read-only. Promtail is in maintenance mode upstream; Grafana Alloy is
+# the successor (same pipeline stages) - see docs/ops/logging-siem.md.
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+  log_level: warn
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: containers
+    static_configs:
+      - targets: [localhost]
+        labels:
+          job: securelearn
+          __path__: /var/lib/docker/containers/*/*-json.log
+    pipeline_stages:
+      - docker: {}
+      # Django/nginx lines are JSON: lift low-cardinality fields to labels, keep the rest in the line.
+      - match:
+          selector: '{job="securelearn"} |~ "^\\{"'
+          stages:
+            - json:
+                expressions:
+                  level: level
+                  event: event
+                  outcome: outcome
+            - labels:
+                level:
+                outcome:
+      # Defence in depth: never ship anything that looks like a bearer token, session id or password.
+      - replace:
+          expression: '(?i)("?(?:password|token|secret|sessionid|authorization)"?\s*[:=]\s*"?)[^"\s,}]+'
+          replace: '${1}[REDACTED]'

@@ -1,0 +1,181 @@
+# Deploy runbook
+
+Scope: bring up, update and roll back the SecureLearn stack on the hardened Ubuntu 24.04 host.
+Owner: System Administrator. Admin access is through the WireGuard VPN only.
+
+## 1. Request path and networks
+
+```
+Browser -> Cloudflare (WAF, DDoS, TLS) -> Cloudflare Tunnel (cloudflared, outbound only)
+        -> waf (ModSecurity v3 + OWASP CRS 4) -> nginx (headers, CSP, rate limits, SPA)
+        -> backend (gunicorn/Django) -> postgres 16 (TLS, pgAudit) / redis 7
+```
+
+| Network | Type | Members |
+|---|---|---|
+| `edge` | bridge, fixed subnet 172.31.250.0/24 | nginx, waf (.3), cloudflared (.2) |
+| `app` | internal | nginx, backend |
+| `data` | internal (no internet route) | backend, worker, migrate, postgres, redis |
+| `egress` | bridge | backend, worker (HIBP, Turnstile, SMTP), restricted by `deploy/hardening/egress-allowlist.sh` |
+| `logging` | internal | loki, promtail |
+
+All services run non-root with `cap_drop: ALL` and `no-new-privileges`; read-only root filesystems
+everywhere except `postgres` (PGDATA/entrypoint) and `waf` (renders its config at start).
+No database or Redis port is published.
+
+### Trusted client address (`CF-Connecting-IP`)
+
+nginx honours `CF-Connecting-IP` only when the TCP peer is `172.31.250.2` (cloudflared) or
+`172.31.250.3` (waf) (`set_real_ip_from` in `deploy/nginx/nginx.conf`). The WAF believes the header only from
+cloudflared (`SET_REAL_IP_FROM`) and overwrites it with the verified address before proxying
+(`REAL_IP_PROXY_HEADER`), so a client that reaches the WAF directly cannot use nginx's trust in the WAF. Verified:
+a forged header from another `edge` peer, straight to nginx or through the published port, is replaced by the real
+peer address. nginx has the fixed address `172.31.250.4` so it can never take cloudflared's `.2`.
+
+If you change the `edge` subnet or the fixed `ipv4_address` values in `docker-compose.yml`, also change
+`deploy/nginx/nginx.conf`, the WAF's `SET_REAL_IP_FROM` and rule `10004` in
+`deploy/waf/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf`, then recreate the WAF: it resolves nginx at start-up, so
+it returns 502 if nginx moves underneath it. In production the nginx and WAF ports are not published at all
+(`deploy/compose/prod.yml`).
+
+## 2. First deployment
+
+```sh
+git clone <repo> /opt/securelearn && cd /opt/securelearn
+sh deploy/scripts/init-secrets.sh          # LOCAL/TEST ONLY: random secrets, dev CA, Turnstile TEST secret
+```
+
+Production secrets come from Vault Agent instead (`docs/ops/vault.md`); do not use the generated
+`secrets/` directory in production.
+
+```sh
+cp .env.example .env     # non-secret overrides: DJANGO_ALLOWED_HOSTS, DJANGO_CSRF_TRUSTED_ORIGINS, ...
+# Production also needs TURNSTILE_SITE_KEY and TURNSTILE_EXPECTED_HOSTNAMES in .env (see Turnstile below).
+docker compose -f docker-compose.yml -f deploy/compose/prod.yml --profile waf --profile edge up -d --build
+docker compose exec backend python manage.py check --deploy
+BOOTSTRAP_PASSWORD='<12+ chars>' docker compose run --rm migrate python manage.py bootstrap_sysadmin --email admin@example.org
+```
+
+Start order is enforced by `depends_on`: postgres + redis (healthy) -> `migrate` (schema owner `lms_migrate`,
+then `sync_rbac`) -> `pgaudit-grants` (one-shot) and `backend`/`worker` -> nginx -> waf.
+`migrate` and `pgaudit-grants` exit with status 0 by design, so do not use `docker compose up --wait`.
+
+## 3. Component notes
+
+### PostgreSQL TLS (`DB_SSLMODE=verify-full`)
+
+* `deploy/scripts/gen-pg-certs.sh` creates a local CA and a server certificate with SAN `DNS:postgres`
+  in `secrets/tls/pg/` (called by `init-secrets.sh`). Production: issue from your internal CA / Vault PKI,
+  keep the CA key offline, distribute only `ca.crt`.
+* `deploy/postgres/entrypoint-tls.sh` copies the key into a postgres-owned tmpfs (mode 0600) at start.
+* `deploy/postgres/pg_hba.conf`: `hostssl` + SCRAM only; plain `host` connections are rejected.
+* Clients use `DB_SSLMODE=verify-full` and `DB_SSLROOTCERT=/run/secrets/pg_ca_cert`, so both the chain and the
+  host name are verified. Rotate the server cert yearly (397-day certs) and restart postgres.
+* Check: `docker compose exec postgres sh -c 'PGPASSWORD=$(cat /run/secrets/db_superuser_password) psql "host=postgres user=postgres dbname=securelearn sslmode=verify-full sslrootcert=/run/secrets/pg_ca_cert" -c "select ssl,version from pg_stat_ssl where pid=pg_backend_pid()"'`
+
+### pgAudit
+
+Image `deploy/postgres/Dockerfile` (PostgreSQL 16 + `postgresql-16-pgaudit`). Settings are on the server
+command line in `docker-compose.yml`:
+
+* `pgaudit.log = ddl, role`: every DDL statement and privilege/role change.
+* `pgaudit.role = pgaudit_auditor` (object auditing): `deploy/postgres/pgaudit-grants.sql` grants that role
+  on the sensitive tables (`user_profiles, mfa_factors, sessions, password_resets, questions, grades,
+  grade_history, audit_logs, data_subject_requests, submissions, quiz_attempts, messages, user_roles`), so
+  **reads and writes of those tables are logged**. The one-shot service `pgaudit-grants` re-applies it after each
+  migration run (idempotent; tables that do not exist yet are skipped).
+* `pgaudit.log_parameter = off`: bound values (personal data) are never written to the log.
+* Log lines (`AUDIT: SESSION|OBJECT,...`) go to the container log and on to Loki/Wazuh (`docs/ops/logging-siem.md`).
+
+Existing data volumes created with the old Alpine image must be recreated (`docker compose down -v` on a
+test host) or restored from backup into the new image: the Debian image uses a different `postgres` uid.
+
+### ModSecurity + OWASP CRS 4 (profile `waf`)
+
+`owasp/modsecurity-crs:4.30.0-nginx-alpine-...` as reverse proxy in front of nginx, engine `On`, paranoia level 1,
+anomaly threshold 5 (inbound). Tuning: set `MODSEC_RULE_ENGINE=DetectionOnly` and `CRS_PARANOIA=2` in `.env`,
+review the JSON audit log, add exclusions, then switch back to `On`. Verified locally: `<script>` and
+SQL-injection probes get HTTP 403. `ALLOWED_METHODS` permits exactly `GET HEAD POST OPTIONS PUT PATCH DELETE`,
+because the SPA writes with PUT, PATCH and DELETE.
+
+Exclusions live in `deploy/waf/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf`; keep each one limited by rule or tag,
+target and path:
+
+* `10001`: password, token and one-time-code fields under `/api/v1/auth/` are not inspected, and neither is the raw request body (`REQUEST_BODY`) there, which would otherwise echo the same values.
+* `10002`: the `__Host-sl_session` and `__Host-sl_csrf` cookies, and the raw `Cookie` request header that contains them, are not inspected.
+* `10003`: rule 942190 is lifted for `answer_html` on `PUT .../submission/` only, so an answer can discuss
+  "union select". Other SQL-injection and XSS rules still apply, so an answer that quotes a working payload, such
+  as `' OR 1=1 --`, `<script>...</script>` or `../../etc/passwd`, is still refused with HTTP 403.
+* `10004`: adds `cf_connecting_ip=<address>` to scored requests from cloudflared. ModSecurity's own `client_ip`
+  remains the TCP peer, so use this value to identify the client.
+
+**What the audit log contains.** Parts `AHZ` omit request and response headers and bodies, but part `H` records
+`Matched Data` for each rule that fires, including a fragment of the inspected value. That is why rules `10001` and
+`10002` exist. Other inspected input, such as submission text, forum posts and query strings, can appear there when
+it triggers a rule, so treat the WAF log as sensitive. The WAF access log also records the full request line,
+including the query string.
+
+Production overlay sets `PROXY_SSL_VERIFY=on`; mount the Origin CA and set
+`PROXY_SSL_CA_CERT_FILE`.
+
+### Cloudflare Tunnel (profile `edge`)
+
+1. Create the tunnel in Cloudflare Zero Trust; public hostname -> service `https://waf:8443`.
+2. Put the tunnel token in `secrets/cloudflared_token` (production: rendered by Vault Agent). The container reads
+   it from `TUNNEL_TOKEN_FILE`; the token never appears in the environment, compose file or image.
+3. `docker compose --profile edge up -d cloudflared`. No inbound router port is needed; the router firewall and UFW
+   deny all inbound traffic.
+4. In Cloudflare: WAF managed rules on, rate limit `/api/v1/auth/*`, SSL mode Full (strict) with the Origin CA
+   certificate in `secrets/tls/origin.{crt,key}`, Authenticated Origin Pulls if the origin is ever exposed.
+
+### Cloudflare Turnstile (CAPTCHA after 3 failed logins)
+
+* Server: the backend reads the **secret** from `/run/secrets/turnstile_secret_key` (Docker secret; production
+  settings refuse to start without it). `init-secrets.sh` creates it with Cloudflare's documented *always-pass* TEST
+  secret `1x0000000000000000000000000000000AA`. That value accepts every token: **local use only**. Production:
+  the real secret is stored in Vault (`secret/securelearn/turnstile`) and rendered by Vault Agent.
+* Browser: the **site key** is public. `TURNSTILE_SITE_KEY` (default: the always-pass test key
+  `1x00000000000000000000AA`) is passed to the backend and to nginx. nginx renders it at container start from
+  `deploy/nginx/templates/config-json.conf.template` and serves `GET /turnstile-site-key` ->
+  `{"turnstile_site_key":"..."}` (no inline script, `no-cache`, same security headers). Set the real key in `.env`.
+* Verification: a token counts only if siteverify returns `success: true` and a `hostname` listed in
+  `TURNSTILE_EXPECTED_HOSTNAMES` (comma-separated); anything else is rejected. Production settings refuse to start
+  without the list while CAPTCHA is enabled. The local stack defaults to `example.com`, the hostname Cloudflare's
+  test secret reports. `deploy/compose/prod.yml` has no defaults: `docker compose` stops unless
+  `TURNSTILE_SITE_KEY` and `TURNSTILE_EXPECTED_HOSTNAMES` (the public LMS hostname) are set, so the test secret
+  fails verification. Never list `example.com` in production; `manage.py check --deploy` warns about it
+  (`securelearn.W002`). The log event `turnstile.hostname_mismatch` means the list or the widget's hostnames are wrong.
+* Production settings also refuse to start with Cloudflare's test secrets (`1x`, `2x`, `3x` ... `AA`), `example.com`,
+  or a hostname that is not bare (no scheme, port, path or wildcard). `TURNSTILE_ALLOW_TEST_CONFIG=true` lifts this
+  for the local stack only and logs `config.turnstile_test_config` at every start; `deploy/compose/prod.yml` forces
+  it to `false`.
+* CSP (`deploy/nginx/spa-csp.conf`) allows `https://challenges.cloudflare.com` in `script-src` and `frame-src`
+  only; `connect-src`, `img-src` and everything else stay `'self'`.
+* Third-party script exception (`docs/SPEC.md` D24): Turnstile's `api.js` is the only third-party script. It loads
+  only after the server demands a CAPTCHA. Accepted risk: it runs in the page that holds the password field, stays
+  loaded until a full page reload, and cannot use SRI. Cloudflare already carries production traffic, so this adds
+  no new trusted party, and the server still decides whether a token is valid.
+
+### Security contact
+
+`deploy/nginx/security.txt` is baked into the image at `/.well-known/security.txt` (RFC 9116). Renew its `Expires`
+date every year (review item in `docs/ops/access-review.md`).
+
+## 4. Updates and rollback
+
+1. CI must be green (`CI gate`). Dependabot PRs follow the same path.
+2. Take an out-of-cycle backup: `deploy/backup/pg-dump-nightly.sh`.
+3. `git pull && docker compose -f docker-compose.yml -f deploy/compose/prod.yml --profile waf --profile edge up -d --build`.
+4. Smoke test: `/api/v1/health/`, login as a test user, `manage.py check --deploy`, `manage.py verify_audit_chain`.
+5. Rollback: check out the previous tag and re-run step 3. Migrations are forward-only: if a migration must be undone,
+   restore the pre-deploy backup (`docs/ops/backup-restore.md`) rather than hand-editing the schema.
+6. Monthly: patch window (OS updates, image rebuilds with `--pull`, Trivy results reviewed).
+
+## 5. CI/CD
+
+`.github/workflows/ci.yml` runs on every PR: backend tests on PostgreSQL 16 and SQLite, frontend lint/test/build,
+Bandit, Semgrep (project rules in `.github/semgrep/securelearn.yml` ban raw SQL, `.raw()`, `.extra()`, `cursor`
+outside `apps/core`/migrations, `mark_safe`, `dangerouslySetInnerHTML`, web storage), pip-audit, `npm audit
+--audit-level=high`, Gitleaks, Trivy (three images + IaC), OWASP ZAP baseline against the compose stack. The job
+`CI gate` aggregates all of them: mark it as the **required status check** in branch protection (also require a
+review and linear history, and disable force pushes).

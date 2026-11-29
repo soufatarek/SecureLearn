@@ -1,0 +1,13 @@
+[Unit]
+Description=SecureLearn nightly encrypted pg_dump
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/securelearn/deploy/backup/pg-dump-nightly.sh
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/backups/securelearn
