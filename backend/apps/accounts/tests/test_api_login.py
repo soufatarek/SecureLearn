@@ -38,6 +38,24 @@ def test_login_success_starts_session_and_me_works(api_client):
     assert AuditLog.objects.filter(action="auth.login", outcome="SUCCESS", actor_id=user.pk).exists()
 
 
+def test_relogin_same_user_rotates_key_and_revokes_old_row(api_client):
+    from apps.accounts.services.sessions import hash_session_key
+
+    user = make_user()
+    assert login(api_client).status_code == 200
+    old_key = api_client.cookies["sl_session"].value
+    old_row = UserSession.objects.get(user=user)
+    assert login(api_client).status_code == 200  # still holding the first session: no 409
+    new_key = api_client.cookies["sl_session"].value
+    assert new_key != old_key
+    old_row.refresh_from_db()
+    assert old_row.revoked_at is not None
+    new_row = UserSession.objects.get(user=user, revoked_at__isnull=True)
+    assert new_row.id != old_row.id
+    assert new_row.refresh_token_hash == hash_session_key(new_key)
+    assert api_client.get(API + "me/").status_code == 200
+
+
 def test_email_is_case_insensitive(api_client):
     make_user()
     assert login(api_client, email="ALICE@Example.ORG").status_code == 200

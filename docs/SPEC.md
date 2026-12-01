@@ -60,6 +60,7 @@ Each item is deliberate. Do not "fix" these back without an architect decision.
 | D23 | **CI supply chain and SAST gates actually gate**: GitHub Actions pinned to commit SHAs (tag as trailing comment, kept current by Dependabot), `semgrep/semgrep` pinned to a version, project Semgrep rules use unanchored `**/` file globs and are run from the repo root (`semgrep scan ... .`). Reviewed exceptions use inline `# nosemgrep -- <reason>` comments, never whole-file excludes. `pip-audit -r backend/requirements.txt --strict` must exit 0. | Review found the project rules scanned 0 files in CI (include patterns are matched relative to each explicit target), the Trivy action tag `0.28.0` did not exist (`v0.28.0`), and pip-audit was invoked with an invalid flag, so three gates were silently broken. |
 | D24 | **One third-party script: Cloudflare Turnstile.** This deviates from the Milestone 1 design statement that production builds ship no third-party scripts; the same design requires a Turnstile CAPTCHA after 3 failed logins. `api.js` is not in the bundle: `features/auth/turnstile.ts` loads it from `https://challenges.cloudflare.com` only after the server answers `captcha_required`, and the CSP admits that origin in `script-src` and `frame-src` only. **Accepted risk:** the script runs in the first-party page that holds the password field, stays loaded until a full page reload, and cannot carry SRI because Cloudflare redirects it to a changing versioned build. | Production traffic already passes through Cloudflare (TLS, WAF, Tunnel), so no new party is trusted. The widget is not the control: the server verdict is (`success` exactly true and an expected hostname, D18). |
 | D25 | **No staff permission on an offering you study in** (all roles, all scopes): a user with an ACTIVE STUDENT enrolment in an offering holds no staff permission on that offering, even through a DEPARTMENT, FACULTY or UNIVERSITY grant (instructor-coordinator, HoD, dean, registrar, auditor, sysadmin alike). A *staff permission* is any code the STUDENT role does not hold in `catalogue.py` (so every `_own`/`_enrolled` code and `message.send` are unaffected). Enforced centrally in `rbac.services`: `matching_roles` returns no roles when the target's offering is one the user studies in, and `scope_q` ANDs `NOT offering IN (studied offerings)` onto every staff code's Q for models with an offering path (rows with a NULL offering, e.g. public announcements, are not excluded). Reads 404 like any out-of-scope row; the user keeps the student view (own attendance, published modules, own appeals). Staff writes that miss only because of this rule answer 403 `sod_violation`, audited with the action name (`rbac.services.blocked_by_student_rule`). The studied-offering ids are cached on the user per request. | Cross-package review: D20 only stopped actions on one's *own* record; a DEPARTMENT-scope instructor enrolled in a department offering could still read classmates' attendance, appeals and unpublished content, mark classmates, request corrections to their grades and moderate their posts. Blocking it in the two RBAC decision points covers every present and future endpoint instead of per-view guards. **Known effect:** a registrar who studies in an offering does not see that offering in transcripts/certificates they generate for others; another registrar must. |
+| D26 | **The password alone never binds a second factor** (audit finding 2026-11-28, "staff first-factor TOFU"; tightened after the independent review). A session that has not passed a second factor (any account, students included) must send `enrolment_code` to `mfa/totp/confirm/` or `mfa/webauthn/register/verify/`. The requirement is **bound to the session**, not to account state: the server-side session flag `_sl_mfa_verified` is cleared by every login (`finish_login`) and set only by a successful MFA sign-in (`_MfaLoginView.succeeded`) or by binding a factor in that session (`_mfa_changed(bound=True)`). An account-state rule ("staff with no factor now") let a request queued on the user row lock behind the owner's enrolment see a factor and skip the code. Also, every step-up (`_reauth_failure`) re-reads the caller's `sessions` row once the row lock is held and answers 401 `not_authenticated` (audited DENIED) if it was revoked or expired meanwhile. The code: `POST mfa/enrolment-code/` (SELF, enrolment, throttle `auth`; 409 when the session is already verified) has the Celery task `accounts.send_mfa_enrolment_email` mint and e-mail it to the account address. `secrets.token_urlsafe(18)` (144 bits); only its SHA-256 is kept, in the cache (Redis) under the user id, TTL 15 min; at most one mail per account per minute and five per hour; a new code replaces the old one; constant-time comparison; burnt with the atomic `cache.delete` inside the transaction that creates the factor (a lost race rolls the factor back). If the mail cannot be sent, the code and its rate-limit marks are withdrawn before the task re-raises, so the autoretry mints and sends a new one. A missing or wrong code answers 400 `enrolment_code` and audits the enrol action DENIED; it neither spends the TOTP step or WebAuthn challenge nor counts toward lockout. Audit: `mfa.enrolment_code.request|issued|consumed`, then the usual `mfa.*.enrol` and `mfa_changed` e-mail. Independent of `MFA_REQUIRED_FOR_STAFF`. **One-time prompt:** sessions that predate this change, or that signed in without a factor (e.g. a student later promoted), are unverified, so they need one code to add a factor even if the account already has one; the SPA shows the code field when there is no factor yet or when the server asks for it, and hides it on 409. Code: `apps/accounts/services/enrolment.py`. | Before this, whoever first signed in with the password of an account without a factor (phished, reused, guessed) could enrol their own authenticator and keep the account, because sign-in then required the attacker's factor (trust on first use). Covering every account closes the student-then-promoted gap (a student's attacker-bound factor would otherwise survive promotion to staff). The code is out of band and mailed to the owner, so the mail also warns them that someone has their password. Mail is already the root of trust for onboarding and password reset, so no new party is trusted and the schema does not change. **Residual:** someone who controls the mailbox can still reset the password and enrol; an admin-issued code delivered in person would close that gap but needs a console bootstrap for the first SYSADMIN. |
 
 ---------------------------------------------------------------------------------------------------
 
@@ -443,8 +444,9 @@ Foundation already provides: models, `SessionPolicyMiddleware`, `services/sessio
 | `POST sessions/revoke-others/` | SELF, enrolment | |
 | `GET mfa/factors/` | SELF, enrolment | `{id, type, created_at}` only. |
 | `POST mfa/totp/setup/` | SELF, enrolment | Generate secret, keep it in session until confirmed, return `{otpauth_uri, secret}` once. |
-| `POST mfa/totp/confirm/` | SELF, enrolment | `{code, password}` (step-up) → create factor, `mfa_enabled=True`, revoke other sessions, email, audit. |
-| `POST mfa/webauthn/register/options/`, `…/verify/` | SELF, enrolment | Registration ceremony; store credential. |
+| `POST mfa/enrolment-code/` | SELF, enrolment, throttle `auth` | D26: session not MFA-verified → 202 `{}` and a single-use enrolment code is e-mailed (minted in the Celery task; 1/min, 5/h per account); otherwise 409. Audit. |
+| `POST mfa/totp/confirm/` | SELF, enrolment | `{code, password, enrolment_code?}` (step-up; `enrolment_code` required when the session has not passed a second factor, D26) → create factor, `mfa_enabled=True`, revoke other sessions, email, audit. |
+| `POST mfa/webauthn/register/options/`, `…/verify/` | SELF, enrolment | Registration ceremony; store credential. Verify takes `{credential, password, enrolment_code?}` (D26 as above). |
 | `DELETE mfa/factors/{id}/` | SELF | Requires `{password}` re-auth; staff cannot remove their last factor; audit. |
 
 **Enrolment-only session (`MFA_REQUIRED_FOR_STAFF`).** A staff account (any active non-STUDENT
@@ -455,14 +457,15 @@ except enrol a factor. `IsActiveUser` applies the same gate as `ScopedPermission
 unless the view sets `mfa_enrolment_allowed = True`. That opt-out is set only on the endpoints marked
 "enrolment" above, which are exactly what the SPA's `/account/security` page needs: `logout/`,
 `me/`, `password/change/`, `sessions/` (list, delete, revoke-others), `mfa/factors/` (list),
-`mfa/totp/setup|confirm/` and `mfa/webauthn/register/options|verify/`. `ScopedPermission` has no
-opt-out. PUBLIC (`AllowAny`) endpoints are unaffected. Confirming the first factor (with the
-password) sets `mfa_enabled`, lifts the gate for the current session and makes later sign-ins
+`mfa/enrolment-code/`, `mfa/totp/setup|confirm/` and `mfa/webauthn/register/options|verify/`.
+`ScopedPermission` has no opt-out. PUBLIC (`AllowAny`) endpoints are unaffected. Confirming the first
+factor (with the password and the e-mailed enrolment code, D26) sets `mfa_enabled`, marks the session
+MFA-verified, lifts the gate for the current session and makes later sign-ins
 require the second factor. The SPA sends an `mfa_enrolment_required` session to `/account/security`
 after login and from every private route (`RequireAccess`); this is UX only, the API enforces it.
 
 Also: Celery task `send_security_email(user_id, kind)` for new-device login (IP not among the
-user's last 10 sessions), password and MFA changes. Never email codes or tokens other than the reset link.
+user's last 10 sessions), password and MFA changes. Never email codes or tokens other than the reset link and the MFA enrolment code (D26).
 
 ### 8.2 rbac — `/api/v1/rbac/` and administration — `/api/v1/admin/` (WP2)
 
@@ -745,7 +748,8 @@ npm run dev                                        # http://localhost:5173, prox
 
 Other commands: `manage.py sync_rbac`, `manage.py verify_audit_chain [--anchor <json|file>]`,
 `manage.py anchor_audit_chain` (also run hourly by Celery beat), `manage.py generate_keys`,
-`manage.py apply_retention [--apply] [--max N]` (dry-run counts by default; also run daily by Celery beat). Operational procedures (secrets, TLS,
+`manage.py apply_retention [--apply] [--max N]` (dry-run counts by default; also run daily by Celery beat),
+`manage.py recover_account --user <email> [--reactivate] [--reset-mfa]` (break-glass console recovery: audited as SYSTEM, raises `breakglass.*` alerts). Operational procedures (secrets, TLS,
 backups, Turnstile keys): `docs/ops/`.
 
 ---------------------------------------------------------------------------------------------------
@@ -771,3 +775,8 @@ backups, Turnstile keys): `docs/ops/`.
    `lms_app` cannot modify one. Add a policy only together with a reviewed edit feature.
 9. Rubrics (D19) are a minimal JSONB design; per-criterion feedback text and rubric templates
    shared across assignments are not built.
+10. The Mailpit catcher is temporary (R19): `deploy/compose/mailcatcher.yml`, plain SMTP container-to-container on
+    the host, UI on 127.0.0.1 with login. It catches all mail, including reset links. Remove it once a TLS relay
+    exists (`docs/ops/deploy.md`).
+11. The TOTP enrolment path has not been browser-tested; only passkey enrolment and sign-in were (1 December 2026
+    retest, `hod_cs` and `sysadmin`).

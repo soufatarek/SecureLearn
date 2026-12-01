@@ -25,7 +25,7 @@ when the risk is high.
 
 ## 2. Detection and analysis
 
-Sources: Wazuh/Loki alerts (`export.mass`, `breakglass.grant`, repeated `auth.login` DENIED, DDL outside a deploy
+Sources: Wazuh/Loki alerts (`export.mass`, `breakglass.grant`, `breakglass.mfa_reset`, `breakglass.reactivate`, `breakglass.denied`, repeated `auth.login` DENIED, DDL outside a deploy
 window, pgAudit reads of `user_profiles` by an unexpected role, WAF anomaly spikes, FIM changes), user reports,
 `security@` mailbox (security.txt), Cloudflare notifications, Dependabot/Trivy criticals.
 
@@ -78,6 +78,25 @@ Log every breach, notifiable or not, with facts, effects and remedial action (ac
 Blameless review within 5 working days: timeline, root cause, what worked, detection gap, owners and due dates for
 actions; update runbooks, Semgrep/WAF/Wazuh rules and tests; track actions to closure; report to the security
 committee. Retain the incident file for the audit-log retention period (12 months minimum).
+
+## Recovering a staff account
+
+Use when a staff member is locked out: a passkey bound to an old RP ID (for example `localhost`), a lost factor, or
+an account left SUSPENDED or LOCKED. Run on the server console only; console access is the control.
+
+1. Verify the owner's identity out of band before touching the account.
+2. Order used on 1 December 2026: rebuild the image, recreate `backend` and `worker` with the prod overlay (and the
+   mail-catcher overlay while it is active, see `deploy.md`), then run the commands below.
+3. Remove every factor: `docker compose exec backend python manage.py recover_account --user <email> --reset-mfa`.
+   This deletes all second factors, clears `mfa_enabled`, revokes all sessions and sends the owner an
+   "MFA changed" notice.
+4. Reactivate: `... recover_account --user <email> --reactivate` moves SUSPENDED or LOCKED to ACTIVE and clears the
+   lockout counters. Both flags can be given in one run.
+5. Audit and alerts: each change writes an audit entry with actor role SYSTEM (`mfa.reset`, `user.status`) and
+   raises a `breakglass.*` alert (`breakglass.mfa_reset` is critical, `breakglass.reactivate` and
+   `breakglass.denied` are warnings). Check them with `verify_audit_chain` and the SIEM afterwards.
+6. The owner signs in with the password, gets an enrolment-only session, and enrols a new factor with the code
+   emailed (D26). The code must go only to the verified owner.
 
 ## Quick reference
 

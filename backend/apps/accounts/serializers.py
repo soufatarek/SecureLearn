@@ -38,14 +38,22 @@ class WebAuthnCredentialSerializer(_Strict):
     credential = serializers.DictField()
 
 
+def _enrolment_code_field():
+    """Required from a session that has not passed a second factor (D26); ignored otherwise."""
+    return serializers.CharField(max_length=128, required=False, allow_blank=True, trim_whitespace=True,
+                                 write_only=True)
+
+
 class TotpConfirmSerializer(_Strict):
     code = serializers.CharField(max_length=12, trim_whitespace=True)
     password = _password_field()
+    enrolment_code = _enrolment_code_field()
 
 
 class WebAuthnRegisterSerializer(_Strict):
     credential = serializers.DictField()
     password = _password_field()
+    enrolment_code = _enrolment_code_field()
 
 
 class PasswordChangeSerializer(_Strict):

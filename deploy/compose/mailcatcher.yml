@@ -1,0 +1,25 @@
+# TEMPORARY mail catcher for staff MFA enrolment (task P3-2, risk R19). Remove when enrolment is done.
+#   docker compose -f docker-compose.yml -f deploy/compose/prod.yml -f deploy/compose/mailcatcher.yml \
+#     --profile waf --profile edge --profile mail up -d --no-deps backend worker mailpit
+# Accepted, time-boxed deviation: SMTP without TLS, but only container-to-container on this host
+# (egress bridge); Mailpit has no relay, so nothing leaves the host. It catches ALL mail (reset links too),
+# so its UI (127.0.0.1:8025 only) needs the login in ./secrets/mailpit_ui_auth, and the operator hands
+# each enrolment code to the verified owner in person (D26 residual: admin-delivered code).
+x-mailcatcher-env: &mailcatcher-env
+  EMAIL_HOST: mailpit
+  EMAIL_PORT: "1025"
+  EMAIL_USE_TLS: "false"
+
+services:
+  backend:
+    environment: *mailcatcher-env
+  worker:
+    environment: *mailcatcher-env
+  mailpit:
+    environment:
+      MP_UI_AUTH_FILE: /run/secrets/mailpit_ui_auth
+    secrets: [mailpit_ui_auth]
+
+secrets:
+  mailpit_ui_auth:
+    file: ./secrets/mailpit_ui_auth
