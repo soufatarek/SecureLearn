@@ -25,6 +25,9 @@ if [ ! -s secrets/tls/origin.key ]; then
   openssl req -x509 -newkey rsa:3072 -sha256 -days 365 -nodes \
     -keyout secrets/tls/origin.key -out secrets/tls/origin.crt \
     -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" 2>/dev/null
+  # nginx-unprivileged runs as uid 101 and reads this bind-mounted key; openssl writes it 0600 for the
+  # creating user, which only works on Docker Desktop. Self-signed local/CI key; secrets/ stays 0700.
+  chmod 0644 secrets/tls/origin.key
 fi
 sh deploy/scripts/gen-pg-certs.sh
 echo "Secrets ready in ./secrets (never commit them)."
