@@ -179,7 +179,7 @@ jobs:
           docker build -t securelearn-nginx:ci -f deploy/nginx/Dockerfile .
           docker build -t securelearn-postgres:ci -f deploy/postgres/Dockerfile .
       - name: Scan backend image
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: securelearn-backend:ci
           severity: HIGH,CRITICAL
@@ -187,21 +187,21 @@ jobs:
           exit-code: "1"
           vuln-type: os,library
       - name: Scan nginx image
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: securelearn-nginx:ci
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
       - name: Scan postgres image
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: securelearn-postgres:ci
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
       - name: IaC / Dockerfile / compose misconfiguration scan
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           # Path-scoped YAML exceptions. Not via the `trivyignores` input: the action concatenates
           # those into ./trivyignores (no .yaml suffix), which Trivy would parse as the plain format.

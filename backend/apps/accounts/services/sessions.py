@@ -27,10 +27,14 @@ def hash_session_key(session_key: str) -> str:
 
 
 def start_session(request, user) -> UserSession:
-    django_login(request, user, backend="django.contrib.auth.backends.ModelBackend")
-    if not request.session.session_key:
-        request.session.save()
     now = timezone.now()
+    # Re-login over an existing session: retire its registry row (it would otherwise stay live).
+    old_sid = request.session.get(SESSION_ROW_KEY)
+    if old_sid:
+        UserSession.objects.filter(id=old_sid, revoked_at__isnull=True).update(revoked_at=now)
+    django_login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+    # Django's login() only cycles the key when no user is in the session; always issue a fresh ID.
+    request.session.cycle_key()
     row = UserSession.objects.create(
         user=user,
         refresh_token_hash=hash_session_key(request.session.session_key),

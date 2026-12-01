@@ -13,7 +13,16 @@ from apps.accounts.models import MfaFactor, MfaType, User, UserSession
 from apps.accounts.services import mfa as mfa_service
 from apps.audit.models import AuditLog
 
-from .test_api_helpers import API, PASSWORD, add_totp, clear_state, login, make_user, totp_code  # noqa: F401
+from .test_api_helpers import (  # noqa: F401
+    API,
+    PASSWORD,
+    add_totp,
+    clear_state,
+    issue_enrolment_code,
+    login,
+    make_user,
+    totp_code,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -111,7 +120,8 @@ def test_totp_setup_confirm_flow(client_for):
     bad = client.post(API + "mfa/totp/confirm/", {"code": "000000", "password": PASSWORD}, format="json")
     assert bad.status_code == 400
     mail.outbox.clear()
-    ok = client.post(API + "mfa/totp/confirm/", {"code": totp_code(body["secret"]), "password": PASSWORD}, format="json")
+    ok = client.post(API + "mfa/totp/confirm/", {"code": totp_code(body["secret"]), "password": PASSWORD,
+                                                 "enrolment_code": issue_enrolment_code(user)}, format="json")
     assert ok.status_code == 201
     assert set(ok.json()) == {"id", "type", "created_at"}
     user.refresh_from_db()
@@ -264,7 +274,8 @@ def test_webauthn_registration_flow(client_for, monkeypatch):
         mfa_service, "verify_registration_response",
         lambda **kw: SimpleNamespace(credential_id=b"new-cred", credential_public_key=b"pk", sign_count=0))
     res = client.post(API + "mfa/webauthn/register/verify/",
-                      {"credential": {"id": "x", "response": {"transports": ["usb", 5]}}, "password": PASSWORD}, format="json")
+                      {"credential": {"id": "x", "response": {"transports": ["usb", 5]}}, "password": PASSWORD,
+                       "enrolment_code": issue_enrolment_code(user)}, format="json")
     assert res.status_code == 201
     factor = user.mfa_factors.get()
     assert factor.type == MfaType.WEBAUTHN and factor.credential_id == bytes_to_base64url(b"new-cred")
@@ -311,7 +322,8 @@ def test_sessions_of_enrolling_user_survive_only_current(client_for):
     client.post(API + "mfa/totp/setup/", {}, format="json")
     # use the real pending secret via the session
     secret = client.session["_sl_totp_pending"]
-    client.post(API + "mfa/totp/confirm/", {"code": totp_code(secret), "password": PASSWORD}, format="json")
+    client.post(API + "mfa/totp/confirm/", {"code": totp_code(secret), "password": PASSWORD,
+                                            "enrolment_code": issue_enrolment_code(user)}, format="json")
     assert UserSession.objects.filter(user=user, revoked_at__isnull=True).count() == 1
 
 
@@ -328,7 +340,8 @@ def test_totp_confirm_requires_password(client_for):
     assert not MfaFactor.objects.filter(user=user).exists()
     user.refresh_from_db()
     assert user.failed_logins == 1
-    assert client.post(url, {"code": totp_code(secret), "password": PASSWORD}, format="json").status_code == 201
+    assert client.post(url, {"code": totp_code(secret), "password": PASSWORD,
+                             "enrolment_code": issue_enrolment_code(user)}, format="json").status_code == 201
 
 
 def test_webauthn_register_requires_password(client_for, monkeypatch):
@@ -346,7 +359,8 @@ def test_webauthn_register_requires_password(client_for, monkeypatch):
     user.refresh_from_db()
     assert user.failed_logins == 1
     # the challenge was not consumed by the rejected attempts
-    ok = client.post(url, {"credential": {"id": "x"}, "password": PASSWORD}, format="json")
+    ok = client.post(url, {"credential": {"id": "x"}, "password": PASSWORD,
+                           "enrolment_code": issue_enrolment_code(user)}, format="json")
     assert ok.status_code == 201
 
 

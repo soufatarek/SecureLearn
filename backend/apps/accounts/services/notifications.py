@@ -1,7 +1,7 @@
 """Security e-mails. Content never includes codes, secrets or session identifiers.
 
-The only credential-bearing mail is the password-reset link (token in the URL fragment, so
-it never reaches servers or access logs).
+The only credential-bearing mails are the password-reset link (token in the URL fragment, so
+it never reaches servers or access logs) and the MFA enrolment code (decision D26).
 """
 
 from __future__ import annotations
@@ -10,6 +10,8 @@ import logging
 
 from django.conf import settings
 from django.core.mail import EmailMessage
+
+from apps.accounts.services import enrolment
 
 logger = logging.getLogger("securelearn.security")
 
@@ -51,6 +53,20 @@ def send_reset_link(email: str, token: str) -> None:
                  from_email=settings.DEFAULT_FROM_EMAIL, to=[email]).send()
 
 
+def send_enrolment_code(email: str, code: str) -> None:
+    """Out-of-band proof for binding a factor from a session without MFA (services/enrolment.py)."""
+    minutes = enrolment.ENROLMENT_CODE_TTL_SECONDS // 60
+    body = (
+        "Someone signed in to your SecureLearn account with your password and asked to add a "
+        "multi-factor sign-in method. Enter this code on Account > Security, together "
+        f"with your password. It works once and expires in {minutes} minutes.\n\n{code}\n\n"
+        "If this was not you, someone knows your password: do not share this code, change your "
+        "password (or use the forgot-password page) now and contact the service desk."
+    )
+    EmailMessage(subject="Your SecureLearn multi-factor enrolment code", body=body,
+                 from_email=settings.DEFAULT_FROM_EMAIL, to=[email]).send()
+
+
 def enqueue_security_email(user_id, kind: str) -> None:
     """Queue a notice without ever failing the request if the broker is down."""
     from apps.accounts.tasks import send_security_email
@@ -68,3 +84,13 @@ def enqueue_reset_email(user_id) -> None:
         send_password_reset_email.delay(str(user_id))
     except Exception:  # noqa: BLE001
         logger.warning("reset email could not be queued", extra={"event": "notify.queue_failed", "kind": "reset"})
+
+
+def enqueue_enrolment_email(user_id) -> None:
+    from apps.accounts.tasks import send_mfa_enrolment_email
+
+    try:
+        send_mfa_enrolment_email.delay(str(user_id))
+    except Exception:  # noqa: BLE001
+        logger.warning("enrolment email could not be queued",
+                       extra={"event": "notify.queue_failed", "kind": "mfa_enrolment"})
