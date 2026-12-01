@@ -43,8 +43,14 @@ export type ChangePasswordValues = z.infer<typeof changePasswordSchema>
 export const reauthSchema = z.object({ password: z.string().min(1, 'Enter your password.').max(PASSWORD_MAX) })
 export type ReauthValues = z.infer<typeof reauthSchema>
 
-export const totpConfirmSchema = totpSchema.extend({ password: reauthSchema.shape.password })
+/** Staff binding their first factor also need the code e-mailed by /auth/mfa/enrolment-code/ (SPEC D26). */
+const enrolmentCode = z.string().trim().max(128).optional()
+
+export const totpConfirmSchema = totpSchema.extend({ password: reauthSchema.shape.password, enrolment_code: enrolmentCode })
 export type TotpConfirmValues = z.infer<typeof totpConfirmSchema>
+
+export const passkeyRegisterSchema = reauthSchema.extend({ enrolment_code: enrolmentCode })
+export type PasskeyRegisterValues = z.infer<typeof passkeyRegisterSchema>
 
 export const profileSchema = z.object({
   phone: z.string().trim().max(32, 'At most 32 characters.'),

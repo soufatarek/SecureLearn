@@ -8,6 +8,9 @@ Access classes (reviewed exceptions to the deny-by-default RBAC rule, R-PERM):
 * Enrolment-only session (MFA_REQUIRED_FOR_STAFF, SPEC 8.1): a staff account without a factor
   gets 403 ``mfa_required`` from IsActiveUser everywhere except the views marked
   ``mfa_enrolment_allowed = True`` below, which are exactly what /account/security needs.
+* Binding a factor (D26): the password alone never binds one. A session that has not passed a
+  second factor (any account, students included) must also present the single-use code e-mailed by
+  mfa/enrolment-code/. The requirement is a flag on the server-side session, not account state.
 
 Failure paths that update lockout counters RETURN their response instead of raising:
 ATOMIC_REQUESTS would roll the counters back if an exception escaped the view.
@@ -44,7 +47,7 @@ from apps.accounts.serializers import (
 )
 from apps.accounts.services import auth as auth_service
 from apps.accounts.services import mfa as mfa_service
-from apps.accounts.services import notifications, passwords
+from apps.accounts.services import enrolment, notifications, passwords
 from apps.accounts.services.sessions import current_session_id, end_session, revoke_user_sessions
 from apps.accounts.throttles import auth_throttle_classes
 from apps.audit.services import Outcome, record
@@ -70,8 +73,17 @@ def _reauth_failure(request, user: User, password: str, action: str, object_type
 
     The user's own row is locked and its lockout fields reloaded first: request.user was loaded
     before any parallel step-up attempt failed, so without this N parallel guesses would all pass
-    is_locked() and get past the threshold."""
+    is_locked() and get past the threshold.
+
+    The session row is re-read once the lock is held: a request that queued on the lock behind an
+    MFA change (which revokes the user's other sessions) must not act on a session that has just
+    been revoked (D26 race)."""
     auth_service.lock_and_refresh_lockout(user)
+    sid = current_session_id(request)
+    if not sid or not UserSession.objects.filter(id=sid, user=user, revoked_at__isnull=True,
+                                                 expires_at__gt=timezone.now()).exists():
+        record(action, request=request, outcome=Outcome.DENIED, object_type=object_type, object_id=object_id)
+        return _error(request, "not_authenticated", "Your session has ended. Sign in again.", http_status=401)
     if auth_service.is_locked(user):
         return _locked_response(request)
     if user.check_password(password):
@@ -79,6 +91,23 @@ def _reauth_failure(request, user: User, password: str, action: str, object_type
     auth_service.register_failure(user, user.email)
     record(action, request=request, outcome=Outcome.DENIED, object_type=object_type, object_id=object_id)
     return _error(request, "validation_error", "Invalid input.", fields={field: ["Incorrect password."]})
+
+
+class _EnrolmentCodeRace(Exception):
+    """The enrolment code was consumed by a parallel request after it was checked."""
+
+
+def _enrolment_code_denied(request, user: User, action: str) -> Response:
+    record(action, request=request, outcome=Outcome.DENIED, object_type="user", object_id=user.pk)
+    return _error(request, "validation_error", "Invalid input.",
+                  fields={"enrolment_code": ["Enter the current enrolment code from your e-mail."]})
+
+
+def _consume_enrolment_code(request, user: User, code: str) -> None:
+    """Inside the atomic block that creates the factor: raising rolls the factor back."""
+    if not enrolment.consume_code(user, code):
+        raise _EnrolmentCodeRace()
+    record("mfa.enrolment_code.consumed", request=request, object_type="user", object_id=user.pk)
 
 
 class PublicAuthView(APIView):
@@ -168,6 +197,7 @@ class _MfaLoginView(PublicAuthView):
 
     def succeeded(self, request, user: User) -> Response:
         auth_service.finish_login(request, user)
+        enrolment.mark_session_verified(request)  # this session passed a second factor (D26)
         record("auth.mfa", request=request, actor=user, object_type="user", object_id=user.pk)
         record("auth.login", request=request, actor=user, object_type="user", object_id=user.pk)
         return Response({"mfa_required": False})
@@ -346,10 +376,12 @@ class SessionRevokeOthersView(SelfView):
 
 
 # --------------------------------------------------------------------------- MFA management
-def _mfa_changed(request, user: User, action: str, factor_id) -> None:
+def _mfa_changed(request, user: User, action: str, factor_id, *, bound: bool = False) -> None:
     user.mfa_enabled = user.mfa_factors.exists()
     user.save(update_fields=["mfa_enabled", "updated_at"])
     revoke_user_sessions(user, except_session_id=current_session_id(request))
+    if bound:  # this session just proved a factor (with the e-mailed code if it was unverified)
+        enrolment.mark_session_verified(request)
     auth_service.rotate_current_session(request)
     notifications.enqueue_security_email(user.pk, "mfa_changed")
     record(action, request=request, object_type="mfa_factor", object_id=factor_id)
@@ -360,6 +392,19 @@ class FactorListView(SelfView):
     def get(self, request):
         rows = request.user.mfa_factors.order_by("created_at", "id")
         return Response(MfaFactorSerializer(rows, many=True).data)
+
+
+class EnrolmentCodeRequestView(SelfAuthView):
+    """D26: e-mail the single-use code a session without MFA needs to bind a factor."""
+
+    mfa_enrolment_allowed = True  # enrolment page needs it (SPEC 8.1)
+    def post(self, request):
+        user = request.user
+        if not enrolment.code_required(request):
+            raise Conflict("No enrolment code is needed in this session.")
+        notifications.enqueue_enrolment_email(user.pk)  # task mints the code; nothing secret in the queue
+        record("mfa.enrolment_code.request", request=request, object_type="user", object_id=user.pk)
+        return Response({}, status=status.HTTP_202_ACCEPTED)
 
 
 class TotpSetupView(SelfAuthView):
@@ -386,13 +431,22 @@ class TotpConfirmView(SelfAuthView):
         secret = request.session.get(mfa_service.TOTP_PENDING_KEY)
         if not secret:
             raise ValidationError({"code": ["Start the authenticator setup first."]})
+        needs_code = enrolment.code_required(request)
+        enrol_code = data.validated_data.get("enrolment_code", "")
+        if needs_code and not enrolment.check_code(user, enrol_code):
+            return _enrolment_code_denied(request, user, "mfa.totp.enrol")
         if not mfa_service.check_totp(f"pending:{user.pk}", secret, data.validated_data["code"]):
             record("mfa.totp.enrol", request=request, outcome=Outcome.DENIED, object_type="user", object_id=user.pk)
             return _error(request, "validation_error", "Invalid input.", fields={"code": ["Invalid or expired code."]})
-        with transaction.atomic():
-            factor = MfaFactor.objects.create(user=user, type=MfaType.TOTP, secret=secret)
-            request.session.pop(mfa_service.TOTP_PENDING_KEY, None)
-            _mfa_changed(request, user, "mfa.totp.enrol", factor.pk)
+        try:
+            with transaction.atomic():
+                factor = MfaFactor.objects.create(user=user, type=MfaType.TOTP, secret=secret)
+                if needs_code:
+                    _consume_enrolment_code(request, user, enrol_code)
+                request.session.pop(mfa_service.TOTP_PENDING_KEY, None)
+                _mfa_changed(request, user, "mfa.totp.enrol", factor.pk, bound=True)
+        except _EnrolmentCodeRace:
+            return _enrolment_code_denied(request, user, "mfa.totp.enrol")
         return Response(MfaFactorSerializer(factor).data, status=status.HTTP_201_CREATED)
 
 
@@ -416,17 +470,27 @@ class WebAuthnRegisterVerifyView(SelfAuthView):
                                  user.pk)
         if denied is not None:
             return denied
+        needs_code = enrolment.code_required(request)
+        enrol_code = data.validated_data.get("enrolment_code", "")
+        if needs_code and not enrolment.check_code(user, enrol_code):  # before the challenge is spent
+            return _enrolment_code_denied(request, user, "mfa.webauthn.enrol")
         raw = request.session.pop(mfa_service.WEBAUTHN_REG_KEY, None)
         if not raw:
             raise ValidationError({"non_field_errors": ["Request passkey options first."]})
         try:
-            factor = mfa_service.verify_registration(user, data.validated_data["credential"], base64url_to_bytes(raw))
+            with transaction.atomic():
+                factor = mfa_service.verify_registration(user, data.validated_data["credential"],
+                                                         base64url_to_bytes(raw))
+                if needs_code:
+                    _consume_enrolment_code(request, user, enrol_code)
         except (mfa_service.MfaError, ValueError):
             record("mfa.webauthn.enrol", request=request, outcome=Outcome.DENIED, object_type="user",
                    object_id=user.pk)
             return _error(request, "validation_error", "Invalid input.",
                           fields={"non_field_errors": ["The passkey could not be verified."]})
-        _mfa_changed(request, user, "mfa.webauthn.enrol", factor.pk)
+        except _EnrolmentCodeRace:
+            return _enrolment_code_denied(request, user, "mfa.webauthn.enrol")
+        _mfa_changed(request, user, "mfa.webauthn.enrol", factor.pk, bound=True)
         return Response(MfaFactorSerializer(factor).data, status=status.HTTP_201_CREATED)
 
 

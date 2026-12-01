@@ -50,7 +50,9 @@ Production secrets come from Vault Agent instead (`docs/ops/vault.md`); do not u
 
 ```sh
 cp .env.example .env     # non-secret overrides: DJANGO_ALLOWED_HOSTS, DJANGO_CSRF_TRUSTED_ORIGINS, ...
-# Production also needs TURNSTILE_SITE_KEY and TURNSTILE_EXPECTED_HOSTNAMES in .env (see Turnstile below).
+# Production also needs TURNSTILE_SITE_KEY and TURNSTILE_EXPECTED_HOSTNAMES in .env (see Turnstile below),
+# and WEBAUTHN_RP_ID (public hostname) and FRONTEND_ORIGIN (https://<public hostname>); production settings refuse localhost.
+# Changing WEBAUTHN_RP_ID later invalidates passkeys registered under the old RP ID.
 docker compose -f docker-compose.yml -f deploy/compose/prod.yml --profile waf --profile edge up -d --build
 docker compose exec backend python manage.py check --deploy
 BOOTSTRAP_PASSWORD='<12+ chars>' docker compose run --rm migrate python manage.py bootstrap_sysadmin --email admin@example.org
@@ -161,6 +163,19 @@ Production overlay sets `PROXY_SSL_VERIFY=on`; mount the Origin CA and set
 `deploy/nginx/security.txt` is baked into the image at `/.well-known/security.txt` (RFC 9116). Renew its `Expires`
 date every year (review item in `docs/ops/access-review.md`).
 
+### Temporary mail catcher (Mailpit, risk R19)
+
+While `deploy/compose/mailcatcher.yml` is active, add it to every compose command, otherwise `backend` and `worker`
+are recreated without it and mail stops being caught:
+
+```sh
+docker compose -f docker-compose.yml -f deploy/compose/prod.yml -f deploy/compose/mailcatcher.yml   --profile waf --profile edge --profile mail up -d
+```
+
+To remove it once a TLS relay is configured: set the real `EMAIL_*` settings, recreate `backend` and `worker`
+without the overlay (the same command without `-f deploy/compose/mailcatcher.yml`), then stop and remove the
+`mailpit` container (`docker compose --profile mail stop mailpit`, then `docker compose --profile mail rm mailpit`).
+
 ## 4. Updates and rollback
 
 1. CI must be green (`CI gate`). Dependabot PRs follow the same path.
@@ -179,3 +194,5 @@ outside `apps/core`/migrations, `mark_safe`, `dangerouslySetInnerHTML`, web stor
 --audit-level=high`, Gitleaks, Trivy (three images + IaC), OWASP ZAP baseline against the compose stack. The job
 `CI gate` aggregates all of them: mark it as the **required status check** in branch protection (also require a
 review and linear history, and disable force pushes).
+
+Database: the `lms_app` role has `idle_in_transaction_session_timeout = 60s` (set in `deploy/postgres/init/01-roles.sh`; on an existing volume run `ALTER ROLE lms_app SET idle_in_transaction_session_timeout = '60s';` once) so a stalled request cannot hold row locks indefinitely.

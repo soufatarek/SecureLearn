@@ -22,6 +22,7 @@ urlpatterns = [
     path("sessions/<uuid:pk>/", views.SessionDetailView.as_view(), name="session-detail"),
     path("mfa/factors/", views.FactorListView.as_view(), name="mfa-factors"),
     path("mfa/factors/<uuid:pk>/", views.FactorDetailView.as_view(), name="mfa-factor-detail"),
+    path("mfa/enrolment-code/", views.EnrolmentCodeRequestView.as_view(), name="mfa-enrolment-code"),
     path("mfa/totp/setup/", views.TotpSetupView.as_view(), name="mfa-totp-setup"),
     path("mfa/totp/confirm/", views.TotpConfirmView.as_view(), name="mfa-totp-confirm"),
     path("mfa/webauthn/register/options/", views.WebAuthnRegisterOptionsView.as_view(), name="mfa-webauthn-options"),
