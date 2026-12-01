@@ -12,13 +12,14 @@ from apps.core.checks import log_security_opt_outs, turnstile_configuration
 
 BACKEND_DIR = Path(__file__).resolve().parents[3]
 _CLEARED = ("TURNSTILE_SECRET_KEY", "TURNSTILE_SECRET_KEY_FILE", "TURNSTILE_DISABLED",
-            "TURNSTILE_EXPECTED_HOSTNAMES", "TURNSTILE_ALLOW_TEST_CONFIG", "VAULT_ADDR", "TRUSTED_PROXY_IPS")
+            "TURNSTILE_EXPECTED_HOSTNAMES", "TURNSTILE_ALLOW_TEST_CONFIG", "VAULT_ADDR", "TRUSTED_PROXY_IPS",
+            "WEBAUTHN_RP_ID", "FRONTEND_ORIGIN", "ALLOW_LOCALHOST_ORIGIN")
 _HOSTNAMES = {"TURNSTILE_EXPECTED_HOSTNAMES": "lms.example.org"}
 _TEST_SECRETS = ["1x0000000000000000000000000000000AA", "2x0000000000000000000000000000000AA",
                  "3x0000000000000000000000000000000AA"]
 
 
-def _import_prod(tmp_path, **overrides) -> subprocess.CompletedProcess:
+def _import_prod(tmp_path, code=None, **overrides) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if k not in _CLEARED and not k.startswith("DJANGO_")}
     env.update({
         "DOCKER_SECRETS_DIR": str(tmp_path),  # empty: no real secrets picked up
@@ -29,10 +30,12 @@ def _import_prod(tmp_path, **overrides) -> subprocess.CompletedProcess:
         "DJANGO_ALLOWED_HOSTS": "lms.example.org",
         "DJANGO_CSRF_TRUSTED_ORIGINS": "https://lms.example.org",
         "TRUSTED_PROXY_IPS": "172.31.251.4",
+        "WEBAUTHN_RP_ID": "lms.example.org",
+        "FRONTEND_ORIGIN": "https://lms.example.org",
         **overrides,
     })
     env = {k: v for k, v in env.items() if v is not None}
-    code = "import config.settings.prod as p; print('ENABLED' if p.TURNSTILE_ENABLED else 'DISABLED')"
+    code = code or "import config.settings.prod as p; print('ENABLED' if p.TURNSTILE_ENABLED else 'DISABLED')"
     return subprocess.run([sys.executable, "-c", code], cwd=BACKEND_DIR, env=env,
                           capture_output=True, text=True, timeout=60)
 
@@ -94,6 +97,63 @@ def test_local_only_flag_allows_test_configuration(tmp_path, hostnames):
     assert result.stdout.strip() == "ENABLED"
 
 
+_WA = {"TURNSTILE_SECRET_KEY": "0x-test-secret", **_HOSTNAMES}
+
+
+@pytest.mark.parametrize("missing", ["WEBAUTHN_RP_ID", "FRONTEND_ORIGIN"])
+def test_prod_refuses_to_start_without_explicit_webauthn_config(tmp_path, missing):
+    result = _import_prod(tmp_path, **{missing: None}, **_WA)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and missing in result.stderr
+
+
+@pytest.mark.parametrize("rp_id, origin", [
+    ("localhost", "https://localhost:8443"),
+    ("localhost", "https://app.localhost"),
+    ("127.0.0.1", "https://127.0.0.1:8443"),
+    ("::1", "https://[::1]:8443"),
+])
+def test_prod_refuses_localhost_webauthn_without_flag(tmp_path, rp_id, origin):
+    result = _import_prod(tmp_path, WEBAUTHN_RP_ID=rp_id, FRONTEND_ORIGIN=origin, **_WA)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr
+
+
+def test_local_only_flag_allows_localhost_webauthn(tmp_path):
+    result = _import_prod(tmp_path, WEBAUTHN_RP_ID="localhost", FRONTEND_ORIGIN="https://localhost:8443",
+                          ALLOW_LOCALHOST_ORIGIN="true", **_WA)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("origin", [
+    "http://securelearn.online", "https://securelearn.online/path", "https://securelearn.online?x=1",
+    "securelearn.online", "https://securelearn.online:443", "HTTPS://SecureLearn.Online", "https://securelearn.online#",
+    "https://securelearn.online?", " https://securelearn.online", "https://securelearn.online ",
+    "https://securelearn.online:", "https://securelearn.online.", "https://localhost.", "https://127.0.0.2",
+    "https://127.1", "https://0.0.0.0", "https://[::ffff:127.0.0.1]", "https://u@securelearn.online"])
+def test_prod_refuses_non_https_or_non_origin_frontend(tmp_path, origin):
+    result = _import_prod(tmp_path, WEBAUTHN_RP_ID="securelearn.online", FRONTEND_ORIGIN=origin, **_WA)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "FRONTEND_ORIGIN" in result.stderr
+
+
+@pytest.mark.parametrize("rp_id", ["online", "securelearn.online.", "127.0.0.1", "Securelearn.Online", "other.example", "evilsecurelearn.online", "app.securelearn.online"])
+def test_prod_refuses_rp_id_not_matching_origin_host(tmp_path, rp_id):
+    result = _import_prod(tmp_path, WEBAUTHN_RP_ID=rp_id, FRONTEND_ORIGIN="https://securelearn.online", **_WA)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "WEBAUTHN_RP_ID" in result.stderr
+
+
+@pytest.mark.parametrize("rp_id, origin", [
+    ("securelearn.online", "https://securelearn.online"),
+    ("securelearn.online", "https://securelearn.online/"),
+    ("securelearn.online", "https://lms.securelearn.online:8443"),
+])
+def test_prod_accepts_valid_webauthn_pair(tmp_path, rp_id, origin):
+    result = _import_prod(tmp_path, WEBAUTHN_RP_ID=rp_id, FRONTEND_ORIGIN=origin, **_WA)
+    assert result.returncode == 0, result.stderr
+
+
 def test_prod_starts_with_secret_from_docker_secret_file(tmp_path):
     (tmp_path / "turnstile_secret_key").write_text("0x-file-secret\n", encoding="utf-8")
     result = _import_prod(tmp_path, **_HOSTNAMES)
@@ -140,3 +200,16 @@ def test_local_only_test_configuration_is_logged_at_startup(settings, caplog):
     with caplog.at_level(logging.WARNING, logger="securelearn.security"):
         log_security_opt_outs(logging.getLogger("securelearn.security"))
     assert any(getattr(r, "event", None) == "config.turnstile_test_config" for r in caplog.records)
+
+
+def test_valid_origin_is_canonicalised(tmp_path):
+    result = _import_prod(tmp_path, code="import config.settings.prod as p; print(p.FRONTEND_ORIGIN)",
+                          WEBAUTHN_RP_ID="securelearn.online", FRONTEND_ORIGIN="https://securelearn.online/", **_WA)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "https://securelearn.online"
+
+
+@pytest.mark.parametrize("rp_id, origin", [("127.0.0.1", "https://127.0.0.1"), ("::1", "https://[::1]")])
+def test_ip_literals_refused_even_with_local_flag(tmp_path, rp_id, origin):
+    result = _import_prod(tmp_path, WEBAUTHN_RP_ID=rp_id, FRONTEND_ORIGIN=origin, ALLOW_LOCALHOST_ORIGIN="true", **_WA)
+    assert result.returncode != 0

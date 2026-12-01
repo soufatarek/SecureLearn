@@ -27,7 +27,7 @@ from django.utils import timezone
 from django.utils.module_loading import import_string
 
 from apps.accounts.models import User, UserSession, UserStatus
-from apps.accounts.services import notifications
+from apps.accounts.services import enrolment, notifications
 from apps.accounts.services.sessions import current_session_id, hash_session_key, start_session
 from apps.rbac.services import active_grants
 
@@ -175,7 +175,7 @@ def lock_and_refresh_lockout(user: User) -> None:
     parallel step-up requests are serialised and each one's is_locked() sees every earlier
     failure. Only the session holder contends for this row, so holding it across Argon2 is fine
     here, unlike on the public login path (see check_credentials)."""
-    row = User.objects.select_for_update().filter(pk=user.pk).values("failed_logins", "locked_until").get()
+    row = User.objects.select_for_update(no_key=True).filter(pk=user.pk).values("failed_logins", "locked_until").get()
     user.failed_logins, user.locked_until = row["failed_logins"], row["locked_until"]
 
 
@@ -196,7 +196,7 @@ def get_preauth_user(request) -> User | None:
         return None
     try:
         fresh = time.time() - float(data["at"]) <= settings.MFA_PREAUTH_TTL_SECONDS
-        user = (User.objects.select_for_update().filter(pk=data["uid"], status=UserStatus.ACTIVE).first()
+        user = (User.objects.select_for_update(no_key=True).filter(pk=data["uid"], status=UserStatus.ACTIVE).first()
                 if fresh else None)
     except (KeyError, ValueError, TypeError):
         user = None
@@ -227,6 +227,7 @@ def finish_login(request, user: User) -> UserSession:
         UserSession.objects.filter(user=user).order_by("-created_at").values_list("ip", flat=True)[:NEW_DEVICE_HISTORY]
     )
     drop_preauth(request)
+    enrolment.clear_session_verified(request)  # every login starts unverified; the MFA step sets it (D26)
     clear_failures(user)
     row = start_session(request, user)
     user.last_login = timezone.now()

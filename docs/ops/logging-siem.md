@@ -47,7 +47,7 @@ systemctl enable --now wazuh-agent
 only), CIS SCA, host logs and the container JSON logs. Active response is disabled; blocking is done by
 CrowdSec/Fail2ban or manually by the IC.
 
-Alerts to define on the manager (custom rules on the JSON decoder): `event=export.mass`, `event=breakglass.grant`,
+Alerts to define on the manager (custom rules on the JSON decoder): `event=export.mass`, `event=breakglass.grant`, `event=breakglass.mfa_reset`, `event=breakglass.reactivate`, `event=breakglass.denied`,
 >=10 `auth.login` DENIED per IP in 10 minutes, any pgAudit DDL outside a deploy window, reads of `user_profiles` by a
 role other than `lms_app`/`lms_audit`, ModSecurity anomaly score >= 15, FIM change in `secrets/` or `deploy/`.
 Route High/Critical alerts to the on-call phone (incident response, `docs/ops/incident-response.md`).

@@ -7,7 +7,9 @@
 Semantics (an entry must never claim SUCCESS for a rolled-back change, and a DENIED or
 ERROR entry must survive the request's rollback):
 * Separate audit connection (prod, AUDIT_DB_ALIAS="audit"): SUCCESS inside a transaction
-  is written on commit; DENIED/ERROR are written immediately on the audit connection.
+  is written on commit; DENIED/ERROR raised during a request are buffered (as below) and
+  written on the audit connection after the view transaction; outside a request/transaction
+  they are written immediately.
 * Shared connection (SQLite dev, tests; AUDIT_DB_ALIAS="default"): SUCCESS is written
   immediately in the caller's transaction (atomic with the change). DENIED/ERROR raised
   during a request are buffered and written by AuditFlushMiddleware after the view's
@@ -58,11 +60,20 @@ def compute_hash(fields: dict, prev_hash: str) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _failure_extra(fields: dict) -> dict:
+    """Identifiers only (never secrets) so a lost audit entry can be reconstructed from the log."""
+    return {"event": fields["action"], "actor_id": str(fields["actor_id"]) if fields["actor_id"] else None,
+            "object_type": fields["object_type"], "object_id": fields["object_id"],
+            "outcome": fields["outcome"], "ts": fields["ts"].isoformat()}
+
+
 def _write(fields: dict) -> AuditLog:
     alias = settings.AUDIT_DB_ALIAS
     with transaction.atomic(using=alias):
         if connections[alias].vendor == "postgresql":
             with connections[alias].cursor() as cursor:  # nosemgrep -- audit-chain advisory lock (foundation)
+                if alias != "default":  # fail the audit write rather than freeze every writer on a lock conflict
+                    cursor.execute("SET LOCAL lock_timeout = '5s'")  # nosemgrep
                 cursor.execute("SELECT pg_advisory_xact_lock(%s)", [_ADVISORY_LOCK_KEY])  # nosemgrep
         prev = AuditLog.objects.using(alias).order_by("-id").values_list("hash", flat=True).first()
         prev_hash = prev or GENESIS_HASH
@@ -104,6 +115,13 @@ def record(action: str, *, request=None, actor=None, actor_role: str | None = No
 
     alias = settings.AUDIT_DB_ALIAS
     in_txn = connections["default"].in_atomic_block
+    buffer = _pending.get()
+    if outcome != Outcome.SUCCESS and in_txn and buffer is not None:
+        # Flushed by AuditFlushMiddleware after the view transaction. With a separate audit
+        # connection an immediate write would deadlock on the audit_logs.actor_id FK (KEY SHARE
+        # on a user row the open view transaction may hold FOR UPDATE).
+        buffer.append(fields)
+        return
     if alias != "default":
         if outcome == Outcome.SUCCESS and in_txn:
             def _on_commit():
@@ -111,17 +129,13 @@ def record(action: str, *, request=None, actor=None, actor_role: str | None = No
                 try:
                     _write(fields)
                 except Exception:  # change already committed: alert loudly, never mask the response
-                    logger.critical("audit write failed after commit", extra={"event": action}, exc_info=True)
+                    logger.critical("audit write failed after commit", extra=_failure_extra(fields), exc_info=True)
 
             transaction.on_commit(_on_commit)
         else:
             _write(fields)
         return
-    buffer = _pending.get()
-    if outcome != Outcome.SUCCESS and in_txn and buffer is not None:
-        buffer.append(fields)  # flushed by AuditFlushMiddleware after the view transaction
-    else:
-        _write(fields)
+    _write(fields)
 
 
 def flush_pending() -> None:
@@ -133,12 +147,12 @@ def flush_pending() -> None:
         try:
             _write(fields)
         except Exception:
-            logger.critical("buffered audit write failed", extra={"event": fields["action"]}, exc_info=True)
+            logger.critical("buffered audit write failed", extra=_failure_extra(fields), exc_info=True)
 
 
 class AuditFlushMiddleware:
-    """Opens a per-request buffer for DENIED/ERROR entries (shared-connection mode) and
-    writes them once the view's ATOMIC_REQUESTS transaction is over."""
+    """Opens a per-request buffer for DENIED/ERROR entries (both shared-connection and separate
+    audit-connection modes) and writes them once the view's ATOMIC_REQUESTS transaction is over."""
 
     def __init__(self, get_response):
         self.get_response = get_response

@@ -6,7 +6,11 @@
 # - the Turnstile site key and expected hostnames have no default here, so the local test values
 #   are not inherited and Cloudflare's always-pass test secret fails the hostname check.
 # - the local-only test-configuration flag is forced off, so production settings refuse test values.
+# - WEBAUTHN_RP_ID and FRONTEND_ORIGIN (public hostname / https origin) are required, and localhost is refused.
 x-turnstile-required: &turnstile-required
+  WEBAUTHN_RP_ID: "${WEBAUTHN_RP_ID:?set the public LMS hostname}"
+  FRONTEND_ORIGIN: "${FRONTEND_ORIGIN:?set https://<public hostname>}"
+  ALLOW_LOCALHOST_ORIGIN: "false"
   TURNSTILE_SITE_KEY: "${TURNSTILE_SITE_KEY:?set the real Turnstile site key}"
   TURNSTILE_EXPECTED_HOSTNAMES: "${TURNSTILE_EXPECTED_HOSTNAMES:?set the public LMS hostname(s)}"
   TURNSTILE_ALLOW_TEST_CONFIG: "false"

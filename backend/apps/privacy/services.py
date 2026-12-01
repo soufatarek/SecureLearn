@@ -182,7 +182,7 @@ def apply_retention(years: int | None = None, max_per_run: int | None = None) ->
     done = 0
     for pk in ids:
         with transaction.atomic():
-            user = User.objects.select_for_update().filter(pk=pk).first()
+            user = User.objects.select_for_update(no_key=True).filter(pk=pk).first()
             # re-check under the row lock: a DSR, grant or status change may have happened since the selection
             if (user is None or _is_last_sysadmin(user)
                     or not _graduates(cutoff).filter(pk=pk, status=UserStatus.ACTIVE).exists()):

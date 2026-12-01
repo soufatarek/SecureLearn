@@ -3,14 +3,16 @@ import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useAuth } from '@/auth/AuthContext'
 import { Button, Card, DataTable, EmptyState, ErrorBanner, PageHeader, Spinner, TextField } from '@/components/ui'
-import { api, apiRequest, resetCsrfToken } from '@/lib/api'
+import { ApiError, api, apiRequest, resetCsrfToken } from '@/lib/api'
 import { useApiGet } from '@/lib/useApi'
 import { applyFieldErrors } from './forms'
 import {
   changePasswordSchema,
+  passkeyRegisterSchema,
   reauthSchema,
   totpConfirmSchema,
   type ChangePasswordValues,
+  type PasskeyRegisterValues,
   type ReauthValues,
   type TotpConfirmValues,
 } from './schemas'
@@ -110,7 +112,31 @@ function MfaCard() {
   const [setup, setSetup] = useState<TotpSetup | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
   const [addingPasskey, setAddingPasskey] = useState(false)
+  const [codeSent, setCodeSent] = useState(false)
+  const [codeAsked, setCodeAsked] = useState(false)
+  const [codeWaived, setCodeWaived] = useState(false)
   const hasTotp = factors.data?.some((f) => f.type === 'TOTP') ?? false
+  // SPEC D26: a session that has not passed a second factor needs a single-use code e-mailed to the
+  // account to add one. The SPA cannot see that session flag, so it asks for the code when there is
+  // no factor yet or when the server demanded it; the server answers 409 when none is needed.
+  // UX only: the API enforces the rule.
+  const needsCode = !codeWaived && (factors.data?.length === 0 || codeAsked)
+
+  const sendCode = async () => {
+    setError(null)
+    setCodeSent(false)
+    try {
+      await api.post('/auth/mfa/enrolment-code/')
+      setCodeSent(true)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) setCodeWaived(true)
+      else setError(err)
+    }
+  }
+  const codeRequired = () => {
+    setCodeWaived(false)
+    setCodeAsked(true)
+  }
 
   const changed = async () => {
     resetCsrfToken()
@@ -164,6 +190,22 @@ function MfaCard() {
             }}
           />
         )}
+        {needsCode && (
+          <div className="space-y-2 rounded-md border border-slate-200 p-4 text-sm text-slate-800">
+            <p>
+              Adding a sign-in method needs a one-time enrolment code, sent to your e-mail address. Your password alone
+              is not enough.
+            </p>
+            <Button variant="secondary" onClick={sendCode}>
+              E-mail me an enrolment code
+            </Button>
+            {codeSent && (
+              <p role="status" className="text-green-800">
+                If a code is due, it is on its way. It works once and expires in 15 minutes.
+              </p>
+            )}
+          </div>
+        )}
         <div className="flex flex-wrap gap-2">
           {!hasTotp && !setup && <Button onClick={startTotp}>Set up authenticator app</Button>}
           <Button variant="secondary" onClick={() => setAddingPasskey(true)} disabled={!webauthnSupported()}>
@@ -172,6 +214,8 @@ function MfaCard() {
         </div>
         {addingPasskey && (
           <AddPasskeyForm
+            needsCode={needsCode}
+            onCodeRequired={codeRequired}
             onCancel={() => setAddingPasskey(false)}
             onDone={async () => {
               setAddingPasskey(false)
@@ -182,6 +226,8 @@ function MfaCard() {
         {setup && (
           <TotpConfirm
             setup={setup}
+            needsCode={needsCode}
+            onCodeRequired={codeRequired}
             onDone={async () => {
               setSetup(null)
               await changed()
@@ -193,7 +239,31 @@ function MfaCard() {
   )
 }
 
-function TotpConfirm({ setup, onDone }: { setup: TotpSetup; onDone: () => Promise<void> }) {
+const ENROLMENT_CODE_MISSING = 'Enter the enrolment code from your e-mail.'
+
+/** Adds enrolment_code to the request body only when the code is being asked for (SPEC D26). */
+function withEnrolmentCode<T extends object>(body: T, needsCode: boolean, code: string | undefined) {
+  return needsCode ? { ...body, enrolment_code: code ?? '' } : body
+}
+
+/** The server refused the request for a missing or wrong enrolment code. */
+function asksForEnrolmentCode(err: unknown) {
+  return err instanceof ApiError && err.fields?.enrolment_code !== undefined
+}
+
+const enrolmentCodeInput = { label: 'Enrolment code from your e-mail', autoComplete: 'off', spellCheck: false, maxLength: 128 }
+
+function TotpConfirm({
+  setup,
+  needsCode,
+  onCodeRequired,
+  onDone,
+}: {
+  setup: TotpSetup
+  needsCode: boolean
+  onCodeRequired: () => void
+  onDone: () => Promise<void>
+}) {
   const [error, setError] = useState<unknown>(null)
   const {
     register,
@@ -204,11 +274,19 @@ function TotpConfirm({ setup, onDone }: { setup: TotpSetup; onDone: () => Promis
 
   const onSubmit = handleSubmit(async (values) => {
     setError(null)
+    if (needsCode && !values.enrolment_code) {
+      setFieldError('enrolment_code', { type: 'required', message: ENROLMENT_CODE_MISSING })
+      return
+    }
     try {
-      await api.post('/auth/mfa/totp/confirm/', { code: values.code, password: values.password })
+      await api.post(
+        '/auth/mfa/totp/confirm/',
+        withEnrolmentCode({ code: values.code, password: values.password }, needsCode, values.enrolment_code),
+      )
       await onDone()
     } catch (err) {
-      if (!applyFieldErrors(err, setFieldError, ['code', 'password'])) setError(err)
+      if (asksForEnrolmentCode(err)) onCodeRequired()
+      if (!applyFieldErrors(err, setFieldError, ['code', 'password', 'enrolment_code'])) setError(err)
     }
   })
 
@@ -238,6 +316,9 @@ function TotpConfirm({ setup, onDone }: { setup: TotpSetup; onDone: () => Promis
         error={errors.password?.message}
         {...register('password')}
       />
+      {needsCode && (
+        <TextField {...enrolmentCodeInput} error={errors.enrolment_code?.message} {...register('enrolment_code')} />
+      )}
       <Button type="submit" disabled={isSubmitting}>
         Confirm
       </Button>
@@ -245,24 +326,42 @@ function TotpConfirm({ setup, onDone }: { setup: TotpSetup; onDone: () => Promis
   )
 }
 
-function AddPasskeyForm({ onCancel, onDone }: { onCancel: () => void; onDone: () => Promise<void> }) {
+function AddPasskeyForm({
+  needsCode,
+  onCodeRequired,
+  onCancel,
+  onDone,
+}: {
+  needsCode: boolean
+  onCodeRequired: () => void
+  onCancel: () => void
+  onDone: () => Promise<void>
+}) {
   const [error, setError] = useState<unknown>(null)
   const {
     register,
     handleSubmit,
     setError: setFieldError,
     formState: { errors, isSubmitting },
-  } = useForm<ReauthValues>({ resolver: zodResolver(reauthSchema) })
+  } = useForm<PasskeyRegisterValues>({ resolver: zodResolver(passkeyRegisterSchema) })
 
   const onSubmit = handleSubmit(async (values) => {
     setError(null)
+    if (needsCode && !values.enrolment_code) {
+      setFieldError('enrolment_code', { type: 'required', message: ENROLMENT_CODE_MISSING })
+      return
+    }
     try {
       const { options } = await api.post<{ options: Record<string, unknown> }>('/auth/mfa/webauthn/register/options/')
       const credential = await createCredential(options)
-      await api.post('/auth/mfa/webauthn/register/verify/', { credential, password: values.password })
+      await api.post(
+        '/auth/mfa/webauthn/register/verify/',
+        withEnrolmentCode({ credential, password: values.password }, needsCode, values.enrolment_code),
+      )
       await onDone()
     } catch (err) {
-      if (!applyFieldErrors(err, setFieldError, ['password'])) setError(err)
+      if (asksForEnrolmentCode(err)) onCodeRequired()
+      if (!applyFieldErrors(err, setFieldError, ['password', 'enrolment_code'])) setError(err)
     }
   })
 
@@ -277,6 +376,9 @@ function AddPasskeyForm({ onCancel, onDone }: { onCancel: () => void; onDone: ()
         error={errors.password?.message}
         {...register('password')}
       />
+      {needsCode && (
+        <TextField {...enrolmentCodeInput} error={errors.enrolment_code?.message} {...register('enrolment_code')} />
+      )}
       <div className="flex gap-2">
         <Button type="submit" disabled={isSubmitting}>
           Add passkey

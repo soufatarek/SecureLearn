@@ -50,6 +50,10 @@ x-backend-env: &backend-env
   # Local default: the hostname Cloudflare's test secret reports. deploy/compose/prod.yml removes this default.
   TURNSTILE_EXPECTED_HOSTNAMES: ${TURNSTILE_EXPECTED_HOSTNAMES:-example.com}
   TURNSTILE_ALLOW_TEST_CONFIG: "true"   # LOCAL ONLY: accepts the test secret above; deploy/compose/prod.yml forces false
+  # WebAuthn relying party and public origin (reset links). Local defaults; prod.yml requires real values.
+  WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-localhost}
+  FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-https://localhost:8443}
+  ALLOW_LOCALHOST_ORIGIN: "true"   # LOCAL ONLY: accepts localhost RP ID/origin; deploy/compose/prod.yml forces false
 
 x-backend-secrets: &backend-secrets
   - db_app_password

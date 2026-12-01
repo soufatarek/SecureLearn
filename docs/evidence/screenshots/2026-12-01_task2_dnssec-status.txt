@@ -1,0 +1,19 @@
+Task 2 DNSSEC check, 2026-11-30T22:26Z (cf CLI v0.15.0, read-only)
+
+$ cf dns dnssec get -z securelearn.online
+  "algorithm": "13",
+  "digest_algorithm": "SHA256",
+  "ds": "securelearn.online. 3600 IN DS 2371 13 2 C9B495EABAF00FA5B75E3C007746E52DC4B6F23E6320A55B15DBAE22CAA1B80B",
+  "key_type": "ECDSAP256SHA256",
+  "modified_on": "2026-11-30T10:29:57.536565+00:00",
+  "status": "pending"
+
+$ Resolve-DnsName securelearn.online -Type DS -Server 1.1.1.1
+No DS record returned; the .online parent answered with only its SOA (no DS published yet).
+
+$ cf registrar registrations list
+    "domain_name": "securelearn.online",
+    "status": "active",
+    "expires_at": "2027-11-28T22:13:38Z",
+    "auto_renew": false,
+    "locked": true

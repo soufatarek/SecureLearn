@@ -15,14 +15,22 @@ from apps.audit.models import AuditLog
 from apps.privacy.models import DataSubjectRequest
 from apps.rbac.permissions import IsActiveUser
 
-from .test_api_helpers import API, NEW_PASSWORD, PASSWORD, clear_state, login, totp_code  # noqa: F401
+from .test_api_helpers import (  # noqa: F401
+    API,
+    NEW_PASSWORD,
+    PASSWORD,
+    clear_state,
+    emailed_enrolment_code,
+    login,
+    totp_code,
+)
 
 pytestmark = pytest.mark.django_db
 
 ALLOWLIST = {
     "LogoutView", "MeView", "FactorListView", "TotpSetupView", "TotpConfirmView", "WebAuthnRegisterOptionsView",
     "WebAuthnRegisterVerifyView", "SessionListView", "SessionDetailView", "SessionRevokeOthersView",
-    "PasswordChangeView",
+    "PasswordChangeView", "EnrolmentCodeRequestView",
 }
 
 # (method, path, body) that a staff password-only session must NOT reach.
@@ -120,6 +128,7 @@ def test_staff_password_only_session_reaches_every_allowlisted_endpoint(staff, m
     assert other.get(API + "me/").status_code == 401
     _password_login(staff)
     assert client.post(API + "sessions/revoke-others/", {}, format="json").json() == {"revoked": 1}
+    assert client.post(API + "mfa/enrolment-code/", {}, format="json").status_code == 202
     assert client.post(API + "mfa/totp/setup/", {}, format="json").status_code == 200
     # Reaches the view (400 on a wrong code, not 403 at the permission layer).
     assert client.post(API + "mfa/totp/confirm/", {"code": "000000", "password": PASSWORD},
@@ -142,7 +151,13 @@ def test_totp_enrolment_lifts_the_gate(staff):
     wrong_pw = client.post(API + "mfa/totp/confirm/", {"code": totp_code(secret), "password": "Wrong-Password-1"},
                            format="json")
     assert wrong_pw.status_code == 400 and not MfaFactor.objects.filter(user=staff).exists()
-    ok = client.post(API + "mfa/totp/confirm/", {"code": totp_code(secret), "password": PASSWORD}, format="json")
+    # D26: the password alone does not bind the first factor of a staff account
+    no_code = client.post(API + "mfa/totp/confirm/", {"code": totp_code(secret), "password": PASSWORD},
+                          format="json")
+    assert no_code.status_code == 400 and "enrolment_code" in no_code.json()["error"]["fields"]
+    assert client.post(API + "mfa/enrolment-code/", {}, format="json").status_code == 202
+    ok = client.post(API + "mfa/totp/confirm/", {"code": totp_code(secret, 1), "password": PASSWORD,
+                                                 "enrolment_code": emailed_enrolment_code()}, format="json")
     assert ok.status_code == 201
     staff.refresh_from_db()
     assert staff.mfa_enabled is True
