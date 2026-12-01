@@ -160,10 +160,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_CONFIG: .github/gitleaks.toml
+      # Gitleaks CLI in a digest-pinned image: scans the full history with the project config and
+      # needs no GitHub API token or licence (the v2 action failed on pull requests).
+      - name: Gitleaks (full history)
+        run: >-
+          docker run --rm -v "$PWD:/repo" -w /repo
+          zricethezav/gitleaks@sha256:2bcceac45179b3a91bff11a824d0fb952585b429e54fc928728b1d4d5c3e5176
+          git /repo --config /repo/.github/gitleaks.toml --redact --no-banner --exit-code 1
 
   trivy:
     name: Trivy (images + IaC)
