@@ -284,4 +284,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/tls"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=ci -keyout "$RUNNER_TEMP/tls/origin.key" -out "$RUNNER_TEMP/tls/origin.crt"
           chmod 644 "$RUNNER_TEMP/tls/origin.key"
-          docker run --rm --network none --user root --add-host backend:127.0.0.1 --entrypoint sh -v "$PWD/deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" -v "$RUNNER_TEMP/tls:/etc/nginx/tls:ro" securelearn-nginx:ci -c 'mkdir -p /etc/nginx/rendered && nginx -t'
+          # Internal-TLS files proxy-api.conf references under /run/secrets (throwaway; one self-signed cert serves as client cert, key and CA).
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=ci-internal -keyout "$RUNNER_TEMP/tls/internal.key" -out "$RUNNER_TEMP/tls/internal.crt"
+          chmod 644 "$RUNNER_TEMP/tls/internal.key"
+          docker run --rm --network none --user root --add-host backend:127.0.0.1 --entrypoint sh -v "$PWD/deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" -v "$RUNNER_TEMP/tls:/etc/nginx/tls:ro" -v "$RUNNER_TEMP/tls/internal.crt:/run/secrets/nginx_client_cert:ro" -v "$RUNNER_TEMP/tls/internal.key:/run/secrets/nginx_client_key:ro" -v "$RUNNER_TEMP/tls/internal.crt:/run/secrets/internal_ca_cert:ro" securelearn-nginx:ci -c 'mkdir -p /etc/nginx/rendered && nginx -t'
