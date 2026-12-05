@@ -120,6 +120,14 @@ esac
 """
 
 
+# Even if a PATH stub is bypassed, scripts must never reach the real (live) Docker daemon.
+DOCKER_ISOLATION = {
+    "COMPOSE_PROJECT": "securelearn-stubtest",
+    "COMPOSE_PROJECT_NAME": "securelearn-stubtest",
+    "DOCKER_HOST": "tcp://127.0.0.1:1",
+}
+
+
 @pytest.fixture
 def transfer_env(tmp_path):
     (tmp_path / "bin").mkdir()
@@ -137,7 +145,7 @@ def transfer_env(tmp_path):
     env = {**os.environ, "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}", "SECRETS_DIR": str(secrets),
            "BACKUP_ROOT": str(tmp_path / "backup"), "RESTORE_ROOT": str(tmp_path / "restore"),
            "STUB_LOG": str(tmp_path / "calls.log"), "STUB_UNTIL": until,
-           "STUB_DEFAULT": "Object locking 'COMPLIANCE' is configured for 30DAYS."}
+           "STUB_DEFAULT": "Object locking 'COMPLIANCE' is configured for 30DAYS.", **DOCKER_ISOLATION}
     return tmp_path, env
 
 
@@ -239,7 +247,8 @@ def stub_docker(tmp_path):
     backups = tmp_path / "backups"
     env = {**os.environ, "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}", "BACKUP_ENV_FILE": (tmp_path / "none.env").as_posix(),
            "COMPOSE_DIR": tmp_path.as_posix(), "BACKUP_DIR": backups.as_posix(), "GPG_RECIPIENT": "x@example.invalid",
-           "WARM_TIER": "1", "FAKE_LOG": str(tmp_path / "docker.log"), "FAKE_EVENTS": str(tmp_path / "events.log")}
+           "WARM_TIER": "1", "FAKE_LOG": str(tmp_path / "docker.log"), "FAKE_EVENTS": str(tmp_path / "events.log"),
+           **DOCKER_ISOLATION}
     return tmp_path, env
 
 
