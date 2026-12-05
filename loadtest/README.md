@@ -36,7 +36,7 @@ The overlay runs the same internal transport as production (D42): nginx to gunic
 certificates come from `sh deploy/scripts/init-secrets.sh secrets-loadtest` (it calls `gen-internal-certs.sh`; the load-test project
 has its own internal CA under `secrets-loadtest/tls/internal/`). Check the hops with
 `sh deploy/scripts/check-internal-tls.sh securelearn-loadtest`. The overlay also sets `GUNICORN_WORKERS=8` for `backend`
-(`docs/evidence/loadtest/2026-12-05/RESULTS.md`, run 3: median 130.6 ms against 932.8 ms with the default 3).
+(`docs/evidence/loadtest/2026-12-05/RESULTS.md`, run 3: median 130.6 ms against 932.8 ms with the default 3; run 4 with the internal TLS transport active: median 659.3 ms, p95 2942.8 ms).
 
 ## Host sizing
 
@@ -97,4 +97,4 @@ generate the report, and save its JSON as `docs/evidence/loadtest/<date>/lightho
 Recorded on 2026-12-05 in `docs/evidence/loadtest/2026-12-05/` (`RESULTS.md` explains it): with the shipped configuration (gunicorn
 3 workers x 2 threads) on the development host the failure-rate, checks and `page_load_ms` thresholds pass and the **API latency
 thresholds fail** (median 932.8 ms, p95 2463.6 ms; thresholds unchanged). A supplementary run with 8 gunicorn workers gave
-median 130.6 ms and p95 1085.4 ms. Host specification: `host-spec.txt` there. Lighthouse on `/login`: `lighthouse.json`.
+median 130.6 ms and p95 1085.4 ms (run 3). Run 4 (8 workers with the internal TLS transport active, host shared with other work) gave median 659.3 ms and p95 2942.8 ms, 0.018 % failed requests and 99.978 % checks: the failure-rate, checks and `page_load_ms` thresholds pass and both latency thresholds fail, so the eight-worker result of run 3 is not robust on this host. Host specification: `host-spec.txt` there. Lighthouse on `/login`: `lighthouse.json`.
