@@ -602,10 +602,17 @@ Postgres-only SQL in the same migration (RunSQL, vendor-gated, with a reverse):
 * `ALTER TABLE submission_files ENABLE ROW LEVEL SECURITY;`
 * SELECT policy: copy the **current** `submissions` SELECT policy from `apps/core/migrations/0002_rls_student_rule.py`
   and replace the table name (owner, or `submission.view` staff under the student rule).
-* INSERT: `WITH CHECK (student_id = app_current_user_id())`. UPDATE: `USING/WITH CHECK (student_id = app_current_user_id())`.
+* INSERT: `WITH CHECK (student_id = app_current_user_id() AND scan_status = 'PENDING' AND scanned_at IS NULL AND scan_signature = '' AND scan_attempts = 0)`
+  (a row is born unscanned; a verdict only comes through the guarded UPDATE). UPDATE: `USING/WITH CHECK (student_id = app_current_user_id())`.
   The worker updates scan fields inside `rls_user(student_id)`. No DELETE policy.
 * `CREATE FUNCTION submission_file_scan_counts() RETURNS TABLE(scan_status text, n bigint) LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT scan_status, count(*) FROM submission_files GROUP BY scan_status $$;`
 * `CREATE FUNCTION pending_submission_file_refs(p_older_than_seconds integer) RETURNS TABLE(id uuid, student_id uuid) ... SELECT id, student_id FROM submission_files WHERE scan_status = 'PENDING' AND received_at < statement_timestamp() - make_interval(secs => p_older_than_seconds) ORDER BY received_at LIMIT 200`.
+* A `BEFORE UPDATE` trigger `submission_files_guard`: `assignment_id`, `student_id`, `extension`, `content_type`,
+  `size_bytes`, `sha256`, `storage_name`, `received_at` and `is_late` never change; `scan_status` may only move
+  `PENDING` to `CLEAN` or `INFECTED`; `original_filename` may only become `'redacted'`. Web and worker share one DB role,
+  so the owner's session can still set `scan_status = 'CLEAN'`; that alone never serves a file, because CLEAN has a
+  second factor on disk (see `path_for`/`promote` below: only the worker moves a file into `clean/`).
+* `known_submission_file_storage(p_names uuid[]) RETURNS SETOF uuid` (SECURITY DEFINER), used by the orphan cleanup.
 * `REVOKE ALL ON FUNCTION ... FROM PUBLIC;` then grant EXECUTE to `lms_app` if the role exists (same DO-block pattern as core 0001).
 * `deploy/postgres/pgaudit-grants.sql`: add `submission_files` to the object-audit grants, like `submissions`.
 
@@ -644,11 +651,11 @@ Allowlist (the only types accepted):
 
 | ext | canonical `content_type` | accepted declared part types | content checks |
 |---|---|---|---|
-| pdf | `application/pdf` | `application/pdf` | First 5 bytes `%PDF-`. `%%EOF` within the last 1024 bytes. Reject if the bytes contain `/JavaScript`, `/JS`, `/Launch`, `/EmbeddedFile` or `/XFA` (active content). |
-| docx | `application/vnd.openxmlformats-officedocument.wordprocessingml.document` | same | Starts with `PK\x03\x04`. Valid zip (zip rules below). Contains `[Content_Types].xml` and `word/document.xml`. Reject if any entry name ends with `vbaProject.bin` (case-insensitive), or the first 64 KiB of `[Content_Types].xml` contains `macroEnabled` or `vbaProject` (macro document). |
+| pdf | `application/pdf` | `application/pdf` | First 5 bytes `%PDF-`. `%%EOF` within the last 1024 bytes. Decode `#xx` name escapes, then reject if the raw bytes, or any inflated **object stream** (`/Type /ObjStm` after name decoding, or any stream whose `N G obj` header is not within the 64 KiB before it; total cap 20 MiB, ratio cap 200), contain the whole names `/JavaScript`, `/JS`, `/Launch`, `/EmbeddedFile`, `/XFA`, `/AA`, `/RichMedia`, `/SubmitForm`, `/ImportData`, `/GoToE` or `/Encrypt` (active content). Action names live in dictionaries, which are raw or packed in object streams; page content, images and fonts are never inflated (an ordinary image-heavy PDF inflates to tens of MB). `/OpenAction` is **not** listed: LaTeX/hyperref (`/OpenAction [3 0 R /Fit]`) and LibreOffice write it in almost every PDF, and an OpenAction that runs code still needs one of the listed action names. |
+| docx | `application/vnd.openxmlformats-officedocument.wordprocessingml.document` | same | Starts with `PK\x03\x04`. Valid zip (zip rules below). Contains `[Content_Types].xml` and `word/document.xml`. Reject duplicate part names; (case-insensitive) any entry named `*vbaProject.bin` or under `word/activeX/`; anything under `word/embeddings/` that is not `.xlsx`, `.docx` or `.pptx` (Word keeps every native chart's data there as an `.xlsx`; OLE `*.bin` objects and macro formats are refused); a `[Content_Types].xml` or `*.rels` part over 1 MiB (never read partly); `[Content_Types].xml` containing `macroEnabled` or `vbaProject`; any relationship whose `Type` contains oleObject, activeX or vbaProject (or whose target names vbaProject); and any `TargetMode="External"` relationship unless its `Type` attribute ends in `/relationships/hyperlink` or its target is a local template path `file:///X:\...` (Word records the template a document was made from). Remote templates, frames and images (`http(s)`, `\\host`, `file://host`) are refused with "Documents that load external content are not accepted". |
 | zip | `application/zip` | `application/zip`, `application/x-zip-compressed` | Starts with `PK\x03\x04`; zip rules. |
 
-Zip rules (never extract; read `infolist()` only): at most 1000 entries; the sum of `file_size` at most 100 MiB;
+Zip rules (never extract; read `infolist()` only): the end-of-central-directory entry count and size are checked **before** `ZipFile` parses the directory (more than 1000 entries, a directory over 2 MiB, or zip64 is refused); no entry name that is empty, starts with `/` or `\`, contains a backslash or a `..` segment, or starts with a drive letter; at most 1000 entries; the sum of `file_size` at most 100 MiB;
 no entry with `compress_size > 0 and file_size / compress_size > 200`; no encrypted entry (`flag_bits & 0x1`).
 Any `zipfile.BadZipFile` or `zipfile.LargeZipFile` is a rejection.
 
@@ -664,15 +671,22 @@ Functions:
   The declared part type must be in the allowlist row for the extension.
   Any failure: `ValidationError({"file": ["<reason>"]})` with a generic reason
   ("File type not allowed", "File content does not match its type", "Macro-enabled documents are not accepted",
-  "PDFs with active content are not accepted", "Archive rejected", "File too large").
+  "PDFs with active content are not accepted", "Archive rejected", "File too large",
+  "Documents that load external content are not accepted").
 * `store(validated, uploaded_file) -> uuid`:
-  1. create `ROOT/{files,quarantine,tmp}` with mode 0700;
+  1. create `ROOT/{files,clean,quarantine,orphans,tmp}` with mode 0700;
   2. write `ROOT/tmp/<uuid>.part` via `os.open(path, O_WRONLY | O_CREAT | O_EXCL, 0o600)`, then `fsync`;
   3. `os.replace` to `ROOT/files/<uuid>` (no extension).
   The storage name is the model's `storage_name` (uuid4).
-* `path_for(row) -> Path`: `ROOT/files/<storage_name>` (CLEAN or PENDING) or `ROOT/quarantine/<storage_name>`
-  (INFECTED). `resolve()` it and assert `is_relative_to(ROOT.resolve())`.
-* `quarantine(row)`: `os.replace` files to quarantine, then `chmod 0o400`.
+* **Two-factor CLEAN.** A file's folder is the second half of its verdict: `files/` (PENDING), `clean/` (moved there
+  only by the scan worker after a CLEAN verdict), `quarantine/` (INFECTED). An UPDATE of `scan_status` (for example SQL
+  injection running as the owner, whom RLS lets update the row) does not move the file, so it is never served.
+* `path_for(row) -> Path`: CLEAN `ROOT/clean/<storage_name>` only; INFECTED `ROOT/quarantine/<storage_name>`; PENDING
+  `ROOT/files/<storage_name>`, or `clean/` when a promotion was moved but its row update rolled back (the next scan
+  completes it). `resolve()` it and assert `is_relative_to(ROOT.resolve())`.
+* `promote(row)`: worker only, inside the verdict transaction before the row is saved: `os.replace` to `clean/`
+  (from `files/`); `FileNotFoundError` if the file is in neither place (the row stays PENDING).
+* `quarantine(row)`: `os.replace` to quarantine (from `files/` or a rolled-back `clean/`), then `chmod 0o400`.
 * `submit_file(*, user, assignment, uploaded_file, request) -> SubmissionFile`. Rules, mirroring `submit_answer`:
   * ACTIVE STUDENT enrolment in the offering, else `PermissionDenied`;
   * offering OPEN, else 409;
@@ -697,28 +711,34 @@ Functions:
 * `get_scanner()` imports `settings.AV_SCANNER`.
 
 **`tasks.py`** (assessment):
-* `scan_submission_file(file_id, student_id)`: `autoretry_for=(ScannerUnavailable,)`, `retry_backoff=60`,
-  `retry_backoff_max=1800`, `max_retries=12`, `acks_late=True`. Inside `rls_user(student_id)`:
+* `scan_submission_file(file_id, student_id, retry_on_outage=True)`: bound task, `acks_late=True`, `max_retries=12`; on
+  `ScannerUnavailable` it calls `self.retry` with a 60 s doubling backoff capped at 1800 s (not when `retry_on_outage` is
+  false). A cache lock `scan:{file_id}` (`cache.add`, 120 s) stops two workers scanning one file. Inside `rls_user(student_id)`:
   1. `select_for_update` the row; return if it is not PENDING;
   2. `scan_attempts += 1` (saved even when the scanner fails);
-  3. CLEAN: set status, `scanned_at`, audit `submission_file.scan_clean` (actor None, actor_role `SERVICE:scanner`);
+  3. CLEAN: `promote(row)`, then set status, `scanned_at`, audit `submission_file.scan_clean` (actor None, actor_role `SERVICE:scanner`);
   4. INFECTED: `quarantine(row)`, set status, signature and `scanned_at`, audit `submission_file.quarantine`
      (DENIED, `SERVICE:scanner`), `security_logger.warning(extra={"event": "upload.malware", "file_id": ..., "signature": ...})`;
   5. `ScannerUnavailable`: re-raise (status stays PENDING).
 * Beat entry `assessment-rescan-pending` every 10 minutes: task `assessment.rescan_pending` calls
   `pending_submission_file_refs(300)` (Postgres; on SQLite a plain ORM query) and enqueues `scan_submission_file`
-  for each row.
-* `manage.py rescan_pending_uploads` (new, in `apps/assessment/management/commands/`) does the same for operators.
+  for each row with `apply_async(..., (id, student, False), expires=540)`: a rescan task never retries itself, the next rescan is the retry.
+* `manage.py rescan_pending_uploads` (new, in `apps/assessment/management/commands/`) does the same for operators and also
+  **moves** orphaned files (stored in `files/`, no row, older than 1 h) to `orphans/` (mode 0400, never deleted: after a
+  database restore "no row" can mean "row not restored yet"); stale `tmp/*.part` partial writes are deleted. `--no-cleanup`
+  skips it; events `upload.orphan_moved` and `upload.partial_removed` carry ids only. `clean/` and `quarantine/` are
+  never touched. Existence is checked through the SECURITY DEFINER function
+  `known_submission_file_storage(uuid[])`, because RLS hides every row from a session without a user.
 
 ### Endpoints (`/api/v1/assessment/`)
 
 | Endpoint | Permission | Behaviour |
 |---|---|---|
-| `POST assignments/{assignment_id}/files/` | `submission.create_own`, throttle `upload`, `parser_classes = [MultiPartParser]` | Multipart, exactly one part named `file` and no other fields (else 400). Reachability: `get_scoped(user, Assignment, "assignment.view_enrolled", pk=...)`. Override `initial()` to set `request._request.upload_handlers = [LimitedTemporaryFileUploadHandler(request._request)]` **before** `super().initial()` (DRF's CSRF check parses the body). The handler raises `StopUpload(connection_reset=True)` past `SUBMISSION_UPLOAD_MAX_BYTES`. 201 receipt (below). |
+| `POST assignments/{assignment_id}/files/` | `submission.create_own`, throttle `upload`, `parser_classes = [MultiPartParser]` | Multipart, exactly one part named `file` and no other fields (else 400). Reachability: `get_scoped(user, Assignment, "assignment.view_enrolled", pk=...)`. Override `initial()` to set `request._request.upload_handlers = [LimitedTemporaryFileUploadHandler(request._request)]` **before** `super().initial()` (DRF's CSRF check parses the body). The handler raises `StopUpload(connection_reset=True)` past `SUBMISSION_UPLOAD_MAX_BYTES`. `initial()` first refuses a request with no `Authorization: Bearer` (401) or no `X-CSRFToken` (403 `csrf_failed`), before any body is parsed or spooled. 201 receipt (below). |
 | `GET assignments/{assignment_id}/files/mine/` | `submission.view_own` | Own files for the assignment, newest first. Receipt shape. |
 | `GET assignments/{assignment_id}/files/` | `submission.view` | `get_scoped_staff(user, Assignment, "submission.view", pk=...)`, then the scoped `SubmissionFile` list: receipt shape plus `student: {id, full_name}`. Paginated. |
 | `GET submission-files/{id}/` | `("submission.view", "submission.view_own")` | Scoped single receipt. Out of scope is 404. Staff path through `get_scoped_staff` (D25). |
-| `GET submission-files/{id}/download/` | `("submission.view", "submission.view_own")` | Scoped as above. `scan_status != CLEAN` gives 409 `file_not_available` (staff attempts are also audited `submission_file.download` DENIED). Otherwise `FileResponse(open(path_for(row), "rb"), as_attachment=True, filename=f"submission-{row.id}.{row.extension}", content_type=row.content_type)` with headers `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cross-Origin-Resource-Policy: same-origin` (`Cache-Control: no-store` comes from middleware). Audit `submission_file.download`. |
+| `GET submission-files/{id}/download/` | `("submission.view", "submission.view_own")` | Scoped as above. `scan_status != CLEAN` gives 409 `file_not_available` (staff attempts are also audited `submission_file.download` DENIED). Otherwise `FileResponse(open(path_for(row), "rb"), as_attachment=True, filename=f"submission-{row.id}.{row.extension}", content_type=row.content_type)` with headers `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cross-Origin-Resource-Policy: same-origin` (`Cache-Control: no-store` comes from middleware). Audit `submission_file.download`. **GET only: HEAD is 405.** |
 
 No PUT, PATCH or DELETE routes exist for files (a test asserts 405).
 
@@ -742,41 +762,60 @@ is kept as an academic record (same legal basis as typed submissions); state thi
   * Volume `uploads`, mounted at `/var/lib/securelearn/uploads` in **backend** and **worker**.
     `SUBMISSION_UPLOAD_ROOT=/var/lib/securelearn/uploads` in `x-backend-env`. `CLAMAV_HOST=clamav` on the worker only.
   * New internal network `scan: {internal: true}`. Worker networks `[data, egress, scan]`; the backend does
-    **not** join `scan`.
-  * Service `clamav`:
-    * image `clamav/clamav:<pinned 1.4.x or newer patch tag; verify with docker pull>`;
-    * `security_opt: [no-new-privileges:true]`, `cap_drop: [ALL]`, plus only the caps the entrypoint needs
-      (start with `[SETUID, SETGID, CHOWN, DAC_OVERRIDE]` and remove any it runs without);
-    * volumes `clamav_db:/var/lib/clamav` and `./deploy/clamav/clamd.conf:/etc/clamav/clamd.conf:ro`;
-    * `networks: [scan, egress]` (egress only for freshclam: `database.clamav.net`);
-    * healthcheck `clamdcheck.sh` (shipped in the image); `restart: unless-stopped`;
-    * comment: needs about 1.5 to 3 GB RAM; first start downloads signatures (minutes).
-      Uploads stay PENDING until it is healthy.
+    **not** join `scan`. `CLAMAV_HOST=clamav` is set in `x-backend-env` for every backend-image service, because
+    `prod.py` refuses to load without it; only the worker can reach clamd, because only it is on `scan`.
+  * ClamAV is **two** services so that clamd has no internet route (a scanner that parses hostile files must not be
+    able to call out). Both use image `clamav/clamav:1.4.7` (verified with `docker pull`):
+    * `clamav` (clamd only, `CLAMAV_NO_FRESHCLAMD=true`): `networks: [scan]` only. `security_opt:
+      [no-new-privileges:true]`, `cap_drop: [ALL]`, `cap_add: [SETUID, SETGID, CHOWN, FOWNER]` (the entrypoint chowns
+      the volume and `/run/clamav`; `DAC_OVERRIDE` was tested and is not needed), `command: ["--foreground"]` (the image's
+      `/init` then execs clamd directly; without it `/init` re-downloads the database whenever `main.cvd` is missing,
+      e.g. after freshclam patched it into `main.cld`, which fails offline on a read-only root and crash-loops),
+      `read_only: true`, `tmpfs: [/tmp, /run]`,
+      volumes `clamav_db:/var/lib/clamav` and `./deploy/clamav/clamd.conf:/etc/clamav/clamd.conf:ro`,
+      `pids_limit`, `mem_limit: 4g`, json-file log limits, `restart: unless-stopped`,
+      `depends_on: freshclam: service_healthy`. Healthcheck: `echo PING | nc 127.0.0.1 3310` must answer `PONG`
+      (not the image's `clamdcheck.sh`: it asks `localhost`, which resolves to `::1` while clamd listens on IPv4 only).
+    * `freshclam` (`CLAMAV_NO_CLAMD=true`): `networks: [clamav_updates]`, a new outbound-only network used by nothing
+      else (`database.clamav.net:443`); caps `[SETUID, SETGID, CHOWN, FOWNER, DAC_OVERRIDE]` (freshclam initialises
+      as root in a clamav-owned directory), `read_only: true`,
+      `tmpfs: ["/tmp", "/run", "/var/log/clamav:uid=100,gid=101,mode=0755"]` (freshclam drops to the clamav user before
+      opening its log; a root-owned log tmpfs makes the first-download path fail), shares
+      `clamav_db`, `pids_limit`, `mem_limit: 512m`, log limits, healthcheck `test -s /var/lib/clamav/main.cvd`
+      (or `main.cld`). clamd reloads the database itself (`SelfCheck`); the freshclam container cannot notify it.
+    * comment: clamd needs about 1.5 to 3 GB RAM; the first start downloads signatures (minutes). Uploads stay PENDING
+      until clamd is healthy.
 * `deploy/clamav/clamd.conf`: `Foreground yes`, `TCPSocket 3310`, `TCPAddr 0.0.0.0`, `StreamMaxLength 12M`,
   `MaxFileSize 12M`, `MaxScanSize 120M`, `MaxRecursion 10`, `MaxFiles 1000`, `ScanArchive yes`, `ScanOLE2 yes`,
   `ScanPDF yes`, `AlertOLE2Macros yes`, `AlertEncrypted yes`, `AlertEncryptedArchive yes`, `AlertEncryptedDoc yes`,
-  `AlertExceedsMax yes`, `AlertBrokenExecutables yes`, `LogTime yes`, `LogFile /dev/stdout`.
-* `deploy/hardening/egress-allowlist.sh` and `docs/ops/hardening.md`: allow `database.clamav.net:443` for the clamav container.
+  `AlertExceedsMax yes`, `AlertBrokenExecutables yes`, `LogTime yes`, `User clamav`, `LocalSocket /tmp/clamd.sock`
+  (the image entrypoint waits for that socket). **No `LogFile`**: in the foreground clamd logs to stderr, and a file path
+  would need a writable log directory on the read-only root filesystem.
+* `deploy/hardening/egress-allowlist.sh` and `docs/ops/hardening.md`: allow `database.clamav.net:443` for the freshclam
+  container's network. `EGRESS_SUBNET` accepts several comma-separated subnets (`egress` and `clamav_updates`).
 * nginx (`deploy/nginx/nginx.conf`), a regex location placed before `location /api/`:
   ```
-  location ~ ^/api/v1/assessment/assignments/[0-9a-f-]{36}/files/$ {
+  # a new zone next to the others: limit_req_zone $binary_remote_addr zone=upload:10m rate=10r/m;
+  location ~ "^/api/v1/assessment/assignments/[0-9a-f-]{36}/files/$" {   # QUOTED: an unquoted {36} is a block opener
       client_max_body_size 11m;          # the ONLY route above 1 MB (SRS M02-02 10 MB file cap)
       client_body_timeout 60s;
-      proxy_read_timeout 60s;
-      limit_req zone=api burst=20 nodelay;
+      limit_req zone=upload burst=5 nodelay;
       include /etc/nginx/snippets/security-headers.conf;
-      include /etc/nginx/snippets/proxy-api.conf;
+      include /etc/nginx/snippets/proxy-api.conf;     # sets proxy_read_timeout 30s: do not repeat it (duplicate = nginx -t fails)
   }
   ```
+  Prove it with `nginx -t` (a CI job runs it against the built image).
   Update the global `client_max_body_size 1m;` comment ("all routes except the upload route").
 * ModSecurity (`docker-compose.yml` waf env): `MODSEC_REQ_BODY_LIMIT: "11534336"`,
   `MODSEC_REQ_BODY_NOFILES_LIMIT: "1048576"` (non-file bodies stay capped at 1 MB everywhere).
-  New rule in the exclusions file:
+  New rules in the exclusions file (the Content-Type is lower-cased; multipart is allowed only as a POST to this route):
   ```
-  # Multipart is accepted only on the coursework upload route (SRS M02-02); everywhere else it is refused.
   SecRule REQUEST_HEADERS:Content-Type "@rx ^multipart/form-data" \
-      "id:10005,phase:1,deny,status:415,log,msg:'multipart outside upload route',chain"
+      "id:10005,phase:1,deny,status:415,log,msg:'multipart outside upload route',t:none,t:lowercase,chain"
       SecRule REQUEST_FILENAME "!@rx ^/api/v1/assessment/assignments/[0-9a-f-]{36}/files/$" "t:none"
+  SecRule REQUEST_HEADERS:Content-Type "@rx ^multipart/form-data" \
+      "id:10006,phase:1,deny,status:415,log,msg:'multipart with a method other than POST',t:none,t:lowercase,chain"
+      SecRule REQUEST_METHOD "!@streq POST" "t:none"
   ```
   Test a PDF, a DOCX and a ZIP upload through `--profile waf`. Add a **narrow** exclusion (rule id plus this
   path) only for a proven false positive. Never disable `MULTIPART_STRICT_ERROR` checks.
@@ -1391,7 +1430,14 @@ Accounts come from the seed: `student`, `student_other`, `student_third`, `instr
 5. **A lost refresh response** (network drop after server rotation) looks like reuse and logs the user out.
    This fails safe.
 6. **ClamAV**: signature-based only. A file CLEAN today is not rescanned when signatures update. The PDF
-   active-content check is a byte scan that compressed object streams can evade.
+   active-content check decodes name escapes and inflates Flate object streams only; streams under other or chained
+   filters (ASCII85, LZW) are left to clamd.
+10. **Coursework scan verdict and one DB role** (WP2): web and worker share `lms_app`, so the owner's session can set
+   `scan_status = 'CLEAN'`. That alone never serves a file: CLEAN also requires the worker to have moved the file into
+   `clean/`, and a CLEAN row without it answers 409 with audit DENIED and the security event `upload.clean_without_file`.
+   Remaining: code execution in the backend or worker container (same uid, same volume) could move files itself. Full
+   fix: a separate worker DB role with UPDATE on the scan columns only, and an upload volume the web tier mounts
+   without write access to `clean/`.
 7. **15-minute idle during quizzes**: a student reading without typing for 15 minutes is signed out.
    Answers already saved remain and the attempt resumes. Optional UX: warn at 13 minutes.
 8. **D41**: the ZAP scan ran with a 1 h access TTL (test environment only).

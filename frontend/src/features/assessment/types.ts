@@ -165,3 +165,23 @@ const SCORE_RE = /^\d{1,3}(\.\d{1,2})?$/
 export const isScore = (value: string): boolean => SCORE_RE.test(value.trim())
 
 export const fmtDate = (iso: string): string => new Date(iso).toLocaleString()
+
+/** Coursework file receipt (docs/SPEC.md section 8.5, WP2). `original_filename` is display text only. */
+export type ScanStatus = 'PENDING' | 'CLEAN' | 'INFECTED'
+
+export interface SubmissionFileReceipt {
+  id: string
+  assignment_id: string
+  original_filename: string
+  extension: 'pdf' | 'docx' | 'zip'
+  size_bytes: number
+  sha256: string
+  received_at: string
+  is_late: boolean
+  scan_status: ScanStatus
+  receipt: string
+}
+
+export interface StaffSubmissionFile extends SubmissionFileReceipt {
+  student: { id: string; full_name: string }
+}

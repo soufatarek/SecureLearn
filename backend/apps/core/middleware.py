@@ -53,8 +53,14 @@ class RequestIDMiddleware:
         return response
 
 
+def _is_upload_request(request) -> bool:
+    """POST to the coursework upload route (WP2): the only route allowed a body above 1 MB."""
+    return request.method == "POST" and re.fullmatch(settings.UPLOAD_PATH_REGEX, request.path) is not None
+
+
 class BodySizeLimitMiddleware:
-    """Rejects bodies over MAX_REQUEST_BODY_BYTES (1 MB) before they are read."""
+    """Rejects bodies over MAX_REQUEST_BODY_BYTES (1 MB) before they are read. The coursework upload route
+    (POST, UPLOAD_PATH_REGEX) gets UPLOAD_MAX_REQUEST_BODY_BYTES instead (10 MB file plus multipart framing)."""
 
     def __init__(self, get_response):
         self.get_response = get_response
@@ -64,7 +70,8 @@ class BodySizeLimitMiddleware:
             length = int(request.META.get("CONTENT_LENGTH") or 0)
         except ValueError:
             length = 0
-        if length > settings.MAX_REQUEST_BODY_BYTES:
+        limit = settings.UPLOAD_MAX_REQUEST_BODY_BYTES if _is_upload_request(request) else settings.MAX_REQUEST_BODY_BYTES
+        if length > limit:
             return JsonResponse(
                 {"error": {"code": "payload_too_large", "message": "Request body too large.",
                            "request_id": getattr(request, "request_id", None)}},

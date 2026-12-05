@@ -268,3 +268,20 @@ jobs:
       - name: Fail unless every job succeeded
         run: |
           echo '${{ toJSON(needs) }}' | grep -q '"result": "\(failure\|cancelled\|skipped\)"' && exit 1 || exit 0
+
+  nginx-config:
+    name: nginx -t (edge config)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build the nginx image
+        run: docker build -t securelearn-nginx:ci -f deploy/nginx/Dockerfile .
+      - name: nginx -t with the repository config
+        # Throwaway self-signed certificate; no network; the upstream name is mapped to loopback.
+        run: |
+          mkdir -p "$RUNNER_TEMP/tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=ci -keyout "$RUNNER_TEMP/tls/origin.key" -out "$RUNNER_TEMP/tls/origin.crt"
+          chmod 644 "$RUNNER_TEMP/tls/origin.key"
+          docker run --rm --network none --user root --add-host backend:127.0.0.1 --entrypoint sh -v "$PWD/deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" -v "$RUNNER_TEMP/tls:/etc/nginx/tls:ro" securelearn-nginx:ci -c 'mkdir -p /etc/nginx/rendered && nginx -t'

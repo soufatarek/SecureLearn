@@ -13,6 +13,8 @@ from apps.core.secrets import env_bool, get_secret
 from .base import *  # noqa: F401,F403
 from .base import (
     ALLOWED_HOSTS,
+    AV_SCANNER,
+    CLAMAV_HOST,
     CSRF_TRUSTED_ORIGINS,
     DB_HOST,
     FIELD_ENCRYPTION_KEYS,
@@ -21,6 +23,7 @@ from .base import (
     JWT_PREVIOUS_PUBLIC_KEYS,
     JWT_SIGNING_KEY,
     REDIS_HOST,
+    SUBMISSION_UPLOAD_ROOT,
     TRUSTED_PROXY_IPS,
     TURNSTILE_ALLOW_TEST_CONFIG,
     TURNSTILE_DISABLED,
@@ -120,3 +123,11 @@ if not 60 <= JWT_ACCESS_TTL_SECONDS <= 900:
     raise ImproperlyConfigured("JWT_ACCESS_TTL_SECONDS must be between 60 and 900 in production")
 REFRESH_COOKIE_NAME = "__Host-refresh_token"
 REFRESH_COOKIE_SECURE = True
+
+# Coursework uploads (WP2, D34): an absolute storage root, a real scanner. The in-process fake is test-only.
+if not SUBMISSION_UPLOAD_ROOT.is_absolute():
+    raise ImproperlyConfigured("SUBMISSION_UPLOAD_ROOT must be an absolute path in production")
+if not CLAMAV_HOST:
+    raise ImproperlyConfigured("CLAMAV_HOST must be set in production")
+if AV_SCANNER != "apps.assessment.services.av.ClamdScanner":
+    raise ImproperlyConfigured("AV_SCANNER must be apps.assessment.services.av.ClamdScanner in production")

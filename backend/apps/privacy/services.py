@@ -12,7 +12,7 @@ import logging
 import uuid
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Count, Max, Q
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
@@ -21,8 +21,9 @@ from apps.academics.models import (CourseOffering, Department, Enrolment, Enrolm
                                    RoleInCourse, Term)
 from apps.accounts.models import Consent, MfaFactor, RefreshToken, RevokeReason, User, UserProfile, UserSession, UserStatus
 from apps.accounts.services.sessions import revoke_user_sessions
-from apps.assessment.models import Grade, GradeStatus, QuizAttempt, Submission
+from apps.assessment.models import Grade, GradeStatus, QuizAttempt, Submission, SubmissionFile
 from apps.audit.services import Outcome, record
+from apps.core.db import GUC_NAME, rls_user, set_rls_user
 from apps.core.exceptions import Conflict
 from apps.delivery.models import Message
 from apps.rbac.models import UserRole
@@ -59,6 +60,19 @@ def open_request(user, *, type: str, details: str) -> DataSubjectRequest:
     return DataSubjectRequest.objects.create(user=user, type=type, details=details)
 
 
+def _redact_file_names(user: User) -> None:
+    """submission_files has owner-only UPDATE under Postgres RLS, so the update runs as the erased student and
+    the caller's own RLS user (the DPO handling the request, or nobody for the retention task) is restored."""
+    previous = ""
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT current_setting(%s, true)", [GUC_NAME])
+            previous = cursor.fetchone()[0] or ""
+    with rls_user(user.pk):
+        SubmissionFile.objects.filter(student=user).update(original_filename="redacted")
+    set_rls_user(previous or None)
+
+
 def anonymise_user(user: User) -> None:
     """Irreversibly strip identity from ``user`` while keeping the row (FKs, retention)."""
     UserProfile.objects.filter(user=user).delete()
@@ -78,6 +92,9 @@ def anonymise_user(user: User) -> None:
     revoke_user_sessions(user, reason=RevokeReason.ERASURE)
     # Network and browser fingerprints of the person are personal data: drop them from the kept rows.
     UserSession.objects.filter(user=user).update(ip=None, ua_family="", device_hash="")
+    # Coursework files (WP2): the client's file name is personal data and is redacted. The file content, its
+    # hash and the scan result are kept as an academic record, on the same legal basis as typed submissions.
+    _redact_file_names(user)
 
 
 def _is_last_sysadmin(user: User) -> bool:
@@ -240,6 +257,12 @@ def build_export(user: User) -> dict:
             {"assignment_id": str(s.assignment_id), "answer_html": s.answer_html_sanitised,
              "submitted_at": s.submitted_at.isoformat(), "is_late": s.is_late}
             for s in Submission.objects.filter(student=user).order_by("submitted_at", "id")
+        ],
+        "submission_files": [  # metadata only, never the content or a storage path
+            {"id": str(f.pk), "assignment_id": str(f.assignment_id), "original_filename": f.original_filename,
+             "extension": f.extension, "size_bytes": f.size_bytes, "sha256": f.sha256,
+             "received_at": f.received_at.isoformat(), "is_late": f.is_late, "scan_status": f.scan_status}
+            for f in SubmissionFile.objects.filter(student=user).order_by("received_at", "id")
         ],
         "quiz_attempts": [  # never includes answer keys
             {"quiz_id": str(a.quiz_id), "started_at": a.started_at.isoformat(), "answers": a.answers_json,

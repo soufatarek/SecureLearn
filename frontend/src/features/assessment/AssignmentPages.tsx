@@ -8,6 +8,7 @@ import { Button, Card, DataTable, EmptyState, ErrorBanner, PageHeader, Spinner, 
 import { api, ApiError } from '@/lib/api'
 import type { Paginated } from '@/lib/types'
 import { useApiGet } from '@/lib/useApi'
+import { FileUploadPanel, StaffFilesTable } from './FileUploadPanel'
 import { useAction } from './hooks'
 import { fmtDate, isScore, parseRubric, type Assignment, type OwnSubmission, type RubricCriterion, type StaffSubmission } from './types'
 
@@ -171,6 +172,7 @@ export function AssignmentDetailPage() {
               {!noneYet && <ErrorBanner error={mine.error} />}
             </Card>
           )}
+          {isStudent && <Card title="Coursework files"><FileUploadPanel assignmentId={assignmentId} /></Card>}
         </>
       )}
     </div>
@@ -196,6 +198,7 @@ export function SubmissionsPage() {
           <SafeHtml html={s.answer_html_sanitised} />
         </Card>
       ))}
+      <StaffFilesTable assignmentId={assignmentId} />
     </div>
   )
 }

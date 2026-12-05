@@ -6,7 +6,7 @@ DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['user_profiles','mfa_factors','sessions','refresh_tokens','password_resets',
                            'questions','grades','grade_history','audit_logs','data_subject_requests',
-                           'submissions','quiz_attempts','messages','user_roles']
+                           'submissions','submission_files','quiz_attempts','messages','user_roles']
   LOOP
     IF to_regclass('public.' || t) IS NOT NULL THEN
       EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO pgaudit_auditor', t);

@@ -13,7 +13,8 @@ from apps.core.checks import log_security_opt_outs, turnstile_configuration
 BACKEND_DIR = Path(__file__).resolve().parents[3]
 _CLEARED = ("TURNSTILE_SECRET_KEY", "TURNSTILE_SECRET_KEY_FILE", "TURNSTILE_DISABLED",
             "TURNSTILE_EXPECTED_HOSTNAMES", "TURNSTILE_ALLOW_TEST_CONFIG", "VAULT_ADDR", "TRUSTED_PROXY_IPS",
-            "WEBAUTHN_RP_ID", "FRONTEND_ORIGIN", "ALLOW_LOCALHOST_ORIGIN")
+            "WEBAUTHN_RP_ID", "FRONTEND_ORIGIN", "ALLOW_LOCALHOST_ORIGIN", "SUBMISSION_UPLOAD_ROOT",
+            "CLAMAV_HOST")
 _HOSTNAMES = {"TURNSTILE_EXPECTED_HOSTNAMES": "lms.example.org"}
 def _ed25519_pem() -> str:
     from cryptography.hazmat.primitives import serialization
@@ -42,6 +43,8 @@ def _import_prod(tmp_path, code=None, **overrides) -> subprocess.CompletedProces
         "WEBAUTHN_RP_ID": "lms.example.org",
         "FRONTEND_ORIGIN": "https://lms.example.org",
         "JWT_SIGNING_KEY": _JWT_KEY,
+        "SUBMISSION_UPLOAD_ROOT": str(tmp_path / "uploads"),
+        "CLAMAV_HOST": "clamav",
         **overrides,
     })
     env = {k: v for k, v in env.items() if v is not None}
@@ -297,3 +300,30 @@ def test_prod_rejects_bad_previous_public_keys(tmp_path, kind):
     }[kind]
     result = _import_prod(tmp_path, JWT_PREVIOUS_PUBLIC_KEYS=bundle, **_BASE)
     assert result.returncode != 0 and "JWT_PREVIOUS_PUBLIC_KEYS" in result.stderr
+
+
+# --- coursework uploads (WP2, D34) ---------------------------------------------------
+def test_prod_refuses_relative_upload_root(tmp_path):
+    result = _import_prod(tmp_path, SUBMISSION_UPLOAD_ROOT="var/uploads", TURNSTILE_SECRET_KEY="0x-real-secret", **_HOSTNAMES)
+    assert result.returncode != 0
+    assert "SUBMISSION_UPLOAD_ROOT" in result.stderr
+
+
+def test_prod_refuses_missing_clamav_host(tmp_path):
+    result = _import_prod(tmp_path, CLAMAV_HOST="", TURNSTILE_SECRET_KEY="0x-real-secret", **_HOSTNAMES)
+    assert result.returncode != 0
+    assert "CLAMAV_HOST" in result.stderr
+
+
+def test_prod_refuses_a_fake_scanner(tmp_path):
+    # AV_SCANNER is not environment-driven, so the guard is proven by patching the base module first.
+    code = ("import config.settings.base as b; b.AV_SCANNER = 'apps.assessment.tests.conftest.FakeScanner'\n"
+            "import config.settings.prod")
+    result = _import_prod(tmp_path, code=code, TURNSTILE_SECRET_KEY="0x-real-secret", **_HOSTNAMES)
+    assert result.returncode != 0
+    assert "AV_SCANNER" in result.stderr
+
+
+def test_prod_starts_with_absolute_upload_root_and_clamav(tmp_path):
+    result = _import_prod(tmp_path, TURNSTILE_SECRET_KEY="0x-real-secret", **_HOSTNAMES)
+    assert result.returncode == 0, result.stderr

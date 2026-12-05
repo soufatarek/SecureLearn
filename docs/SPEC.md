@@ -68,6 +68,7 @@ Each item is deliberate. Do not "fix" these back without an architect decision.
 | D31 | **Strict input everywhere.** (a) Every serializer rejects keys that are not writable fields (`apps.core.serializers.StrictFieldsMixin`). (b) A middleware rejects query parameters a view does not declare, and repeated parameters. (c) Every path variable uses a typed converter (`uuid` or an enum regex). | M05-02, constraint 3. |
 | D32 | **Session-bound EdDSA access JWT plus a rotating refresh cookie.** This supersedes D3's "refresh rotation = session-key rotation". An authenticated API request needs **both** the existing server-side session cookie **and** `Authorization: Bearer <JWT>`, and they must name the same user and registry row (`sid`). The refresh token lives only in the `__Host-refresh_token` cookie (`sl_refresh` in dev), rotates on every `POST /auth/refresh/`, and a replayed one revokes the whole family (the `sessions` row). Revocation adds every live `jti` to a cache (Redis) deny-list. The JWT carries **no roles or permissions**: authorisation stays server-side per request. Implementation: `services/tokens.py` (PyJWT, Ed25519, `kid` = RFC 7638 thumbprint, header exactly `alg/typ/kid`, `typ: at+jwt`), `core/authentication.SessionBoundJWTAuthentication`, `RefreshView`. `POST refresh/` uses `CsrfOnlySessionAuthentication` (CSRF enforced, any `Authorization` header ignored) so a stale bearer cannot block a refresh. **Reuse grace window (WP3 review):** `REFRESH_REUSE_GRACE_SECONDS = 30`. A rotated token presented again is a benign lost-response retry, not reuse, only if ALL hold: it was rotated within the grace window; its direct successor (generation + 1) exists and is unused (checked under `select_for_update`); the request's Django session is the family's own (`sid`); the family is active; and the device binding is intact. The server then marks the successor used, deny-lists its access `jti`, issues generation `max + 1` and answers 200, and the family stays live. Anything else (older than the window, successor already used so the token is two generations old, another session, revoked family) revokes the family as `REFRESH_REUSE`. Deny-list writes happen in `transaction.on_commit` with one `cache.set_many`; a cache failure is logged, never raised (the registry check still refuses the tokens). Anonymous token rejections are audited at most once per network prefix and code per minute (every one is still in the security log). `POST logout/` accepts the session cookie plus CSRF without a bearer, so a user with an expired token can still sign out. | M06-03/04/06 with the least code churn. The Django session keeps holding pre-auth and MFA state (D26) and drives the RLS GUC, so none of that code moves. A stolen access token is useless without the HttpOnly session cookie, and the cookies are useless without the in-memory token. CSRF protection stays exactly as it is. |
 | D33 | **Device binding = invalidation on drift.** `device_hash = HMAC-SHA256(SECRET_KEY-derived, ua_family + "\|" + network_prefix)`, where the prefix is IPv4 /24 or IPv6 /56 (`apps.core.net.network_prefix`). It is checked on every authenticated request (`SessionPolicyMiddleware`) and on refresh. On mismatch the session is revoked (`DEVICE_DRIFT`) and the API answers 401 `session_drift`. No step-up flow. Prefixes are only compared within one address family: a switch between IPv4 and IPv6 with the same browser family is not drift (the binding is re-based on the new family, so drift inside it is detected from then on); a browser-family change is drift in any case. | M06-05 allows step-up **or** invalidation. Invalidation is smaller and fails safe. Known cost: users who change networks mid-session (mobile, VPN, iCloud Private Relay) must sign in again. |
+| D34 | **Coursework files.** Stored as a UUIDv4 name with no extension in a Docker volume outside any web root. Validated by extension allowlist, declared MIME, magic bytes and structure checks. Scanned asynchronously by clamd (INSTREAM). **Fail closed:** a file can be downloaded (by anyone, the owner included) only when `CLEAN`. If clamd is unavailable the file stays `PENDING`. A detection moves the file to quarantine. Postgres RLS on `submission_files` mirrors `submissions`. | M02-01..04. |
 
 ---------------------------------------------------------------------------------------------------
 
@@ -117,12 +118,14 @@ securelearn/
 ## 3. Runtime architecture
 
 Request path: Browser → (prod: Cloudflare WAF → Tunnel) → **nginx** (TLS, headers, CSP, rate limits,
-1 MB cap, SPA static files) → **gunicorn/Django** → PostgreSQL 16 / Redis 7. Celery worker for
-email, exports and similarity checks.
+1 MB cap except the 11 MB coursework upload route, SPA static files) → **gunicorn/Django** → PostgreSQL 16 / Redis 7. Celery worker for
+email, exports, similarity checks and antivirus scans of coursework files (ClamAV, D34).
 
 Docker networks: `edge` (published, nginx only), `app` (internal: nginx↔backend), `data`
 (internal, no internet route: backend/worker/migrate↔postgres/redis), `egress` (backend/worker
-outbound for HIBP, SMTP, Turnstile; restrict with a host egress allow-list, WP7). No DB/Redis port
+outbound for HIBP, SMTP, Turnstile; restrict with a host egress allow-list, WP7), `scan` (internal: worker↔clamd
+only, the backend does not join; clamd has no internet route), `clamav_updates` (outbound for the freshclam container only). The `uploads` volume
+(coursework files, outside any web root) is mounted in backend and worker only. No DB/Redis port
 is published. Containers are non-root, `read_only`, `cap_drop: ALL`, `no-new-privileges`.
 
 Database roles (created by `deploy/postgres/init/01-roles.sh`):
@@ -138,7 +141,7 @@ Database roles (created by `deploy/postgres/init/01-roles.sh`):
 Django middleware order (`config/settings/base.py`) — do not reorder:
 
 1. `core.RequestIDMiddleware` – request ID (reuses nginx `X-Request-ID` if well-formed), client IP
-2. `core.BodySizeLimitMiddleware` – 413 above 1 MB
+2. `core.BodySizeLimitMiddleware` – 413 above 1 MB (above `UPLOAD_MAX_REQUEST_BODY_BYTES`, 10 MiB + 256 KiB, for `POST` to the coursework upload route)
 3. `audit.services.AuditFlushMiddleware` – writes buffered DENIED/ERROR audit rows after the view transaction
 4. Django `SecurityMiddleware`, `csp.CSPMiddleware`, `core.SecurityHeadersMiddleware` (Permissions-Policy, `Cache-Control: no-store` on /api)
 5. Sessions, Common, CSRF, Authentication
@@ -162,10 +165,11 @@ Django middleware order (`config/settings/base.py`) — do not reorder:
 | SoD: grader ≠ approver; no self-grant; no action on own record (D20) | DB CHECKs `grades_approver_not_grader`, `user_roles_granted_by_not_self`; `rbac.services.grant_role`; `assessment.services.grading.forbid_own_record` |
 | AES-256-GCM column encryption, key rotation | `apps/core/crypto.py`, `apps/core/fields.py` |
 | HTML sanitised on write; DOMPurify on render; no `dangerouslySetInnerHTML` | `apps/core/sanitiser.py`, `SanitisedHTMLField`, `frontend/src/components/SafeHtml.tsx`, `eslint.config.js` |
-| RLS on submissions, quiz_attempts, messages | `apps/core/migrations/0001_postgres_security.py`, `apps/core/db.py` |
+| RLS on submissions, submission_files, quiz_attempts, messages | `apps/core/migrations/0001_postgres_security.py`, `apps/core/db.py` |
 | Insert-only, SHA-256 hash-chained audit log; signed head anchors (D22) | `apps/audit/{models,services}.py`, trigger in core migration, `anchor_audit_chain` |
 | Insert-only grade_history | `InsertOnlyModelMixin` + trigger |
-| JSON-only API, 1 MB cap, 100 req/min/user | DRF settings, `BodySizeLimitMiddleware`, nginx `client_max_body_size` |
+| JSON-only API, 1 MB cap, 100 req/min/user; multipart only on the coursework upload route (10 MB files) | DRF settings, `BodySizeLimitMiddleware`, nginx `client_max_body_size` (regex location), WAF rule 10005 |
+| Coursework files: allowlist, magic bytes, sandboxed storage, ClamAV quarantine, fail closed (D34) | `apps/assessment/services/{uploads,av}.py`, `apps/assessment/tasks.py`, `SubmissionFile` RLS (assessment migration 0003) |
 | Login CAPTCHA after 3 failures, fail-closed config, hostname-bound tokens (D18) | `TURNSTILE_ENABLED` and `TURNSTILE_EXPECTED_HOSTNAMES` in `settings/base.py`, required in `settings/prod.py`, `apps/core/checks.py`, `verify_turnstile` |
 | Generic errors with request ID; DEBUG off; every 403 audited (D21) | `apps/core/exceptions.py`, `apps/core/views.py` |
 | JSON logs, UTC, redaction of secrets | `apps/core/logging.py` |
@@ -418,6 +422,7 @@ FKs to users use `ON DELETE PROTECT` (users are soft-deleted / anonymised, never
 | attendance | id, offering_id, user_id, session_date, status | (offering, user, date) unique; status enum |
 | assignments (assessment) | id, offering_id, title, instructions, due_at, max_score, rubric (E5, JSONB) | max_score > 0; rubric points sum to max_score (API) |
 | submissions | id, assignment_id, student_id, answer_html_sanitised, submitted_at, is_late, similarity_score | (assignment, student) unique; similarity 0–100; **RLS** |
+| submission_files | id, assignment_id, student_id, original_filename, extension, content_type, size_bytes, sha256, storage_name (UUIDv4, unique), received_at, is_late, scan_status, scan_signature, scanned_at, scan_attempts | extension ∈ pdf/docx/zip; 0 < size ≤ 10 MiB; scan_status ∈ PENDING/CLEAN/INFECTED; **RLS** (owner or `submission.view`; owner-only INSERT, born PENDING; owner-only UPDATE limited by the `submission_files_guard` trigger; no DELETE); rows never deleted by the app |
 | quizzes | id, offering_id, title, time_limit | time_limit > 0 (minutes) |
 | questions | id, quiz_id, type, body, options (E3), answer_key_enc | type enum; MCQ needs options |
 | quiz_attempts | id, quiz_id, student_id, started_at, answers_json, score, submitted_at (E4) | (quiz, student) unique; score ≥ 0; **RLS** |
@@ -549,6 +554,10 @@ Put the assignment logic in `apps/academics/services.py` (`assign_instructor`, `
 | `GET assignments/{id}/submission/` | submission.view_own | Own submission or 404. |
 | `PUT assignments/{id}/submission/` | submission.create_own | `{answer_html}`. ACTIVE enrolment and offering OPEN. `submitted_at = now()`, `is_late = now() > due_at`. Resubmission allowed until `due_at`; after the deadline only a first (late) submission is accepted; locked (409) once any grade exists for (enrolment, ASSIGNMENT, id). Max 200 000 chars after sanitising. |
 | `GET assignments/{id}/submissions/` | submission.view | Scoped. |
+| `POST assignments/{id}/files/` | submission.create_own | Multipart with exactly one part `file` and no other fields. ACTIVE enrolment, offering OPEN, no grade (409), at most 5 files per assignment (409), after `due_at` only a first file (409; `is_late = true`). Extension allowlist pdf/docx/zip, declared MIME, magic bytes, structure checks (no macros, no PDF active content, zip limits), 10 MiB cap, throttle `upload` 20/hour. Stored as a UUID name outside the web root; answers 201 with the receipt (`sha256`, server `received_at`, `scan_status` PENDING). A Celery task scans it with clamd; only a CLEAN file can be downloaded (D34). |
+| `GET assignments/{id}/files/mine/` | submission.view_own | Own files for the assignment, newest first (receipt shape). |
+| `GET assignments/{id}/files/` | submission.view | Scoped, paginated; receipt plus `student {id, full_name}`. |
+| `GET submission-files/{id}/`, `GET submission-files/{id}/download/` | submission.view, submission.view_own | Scoped (D25; out of scope is 404). Download: 409 `file_not_available` unless CLEAN **and** the file is in `clean/` (only the scan worker moves it there; a CLEAN row without it is audited DENIED with the security event `upload.clean_without_file`); otherwise an attachment (`submission-<id>.<ext>`) with `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Cross-Origin-Resource-Policy: same-origin`. No PUT, PATCH or DELETE exists (405). Audit `submission_file.upload`, `.scan_clean`, `.quarantine`, `.download`. |
 | Celery `compute_similarity(assignment_id)` | – | Word 5-gram Jaccard vs. other submissions of the same assignment, store max × 100; run inside `rls_user(<instructor id who triggered>)`. Optional. |
 | `GET/POST offerings/{oid}/quizzes/`, `PATCH quizzes/{id}/` | quiz.view(_enrolled) / quiz.manage | |
 | `GET/POST quizzes/{id}/questions/`, `PATCH/DELETE questions/{id}/` | quiz.view / quiz.manage | `answer_key` write-only (D12); GET returns `has_answer_key`. Students never call this endpoint. Edits blocked (409) once any attempt exists. |
@@ -690,6 +699,11 @@ Approved changes to FROZEN files (owner approval required; record each here):
 * 2026-12-05 WP3 `frontend/src/lib/api.ts`, `frontend/src/auth/AuthContext.tsx`: in-memory access token, refresh, upload/download helpers, silent refresh on load.
 * 2026-12-05 WP3 review `backend/apps/privacy/services.py`: erasure clears session fingerprints, retention prunes expired refresh tokens, export lists `ua_family` and `last_refreshed_at`.
 * 2026-12-05 WP3 `docker-compose.yml`, `deploy/**`: `jwt_signing_key` secret, Vault template, nginx refresh location, WAF exclusions, pgAudit table list.
+* 2026-12-05 WP2 `backend/apps/assessment/models.py` (+ `migrations/0003_submission_files.py`): `SubmissionFile`, `ScanStatus`, RLS and the two SECURITY DEFINER functions; `Submission` docstring.
+* 2026-12-05 WP2 `backend/config/settings/{base,prod}.py`: upload, ClamAV and scanner settings, `upload` throttle, `assessment-rescan-pending` beat entry, prod guards.
+* 2026-12-05 WP2 `backend/apps/core/middleware.py`: `BodySizeLimitMiddleware` raises the cap on the upload route only. `backend/apps/core/tests/test_prod_settings.py`: upload guards.
+* 2026-12-05 WP2 `backend/apps/privacy/services.py`: data export lists file metadata; erasure redacts `original_filename`.
+* 2026-12-05 WP2 `backend/Dockerfile`, `docker-compose.yml`, `deploy/**`: uploads volume, `scan` network, `clamav` service and `clamd.conf`, nginx upload location, WAF body limits and rule 10005, egress allow-list, pgAudit table list.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -788,6 +802,8 @@ backups, Turnstile keys): `docs/ops/`.
 ---------------------------------------------------------------------------------------------------
 
 ## 13. Known gaps and risks (tracked)
+
+* Coursework files (WP2): the web tier and the Celery worker share one database role (`lms_app`), so the owner's database session (for example an SQL injection in a student request) can set its own PENDING file to CLEAN; the `submission_files_guard` trigger limits what an UPDATE can change but cannot tell the two callers apart. **Mitigated by two-factor CLEAN:** a file is served only when its row is CLEAN *and* the scan worker has moved it from `files/` into `clean/`; a status changed by SQL alone answers 409, is audited DENIED and raises `upload.clean_without_file`. **Residual risk (accepted for this milestone):** code execution inside the backend or worker container (same uid, same `uploads` volume) could move a file into `clean/` itself. Full fix: a separate worker DB role with UPDATE on the scan columns only, and a web-tier mount without write access to `clean/`. The PDF check inflates only Flate object streams; streams under ASCII85, LZW or chained filters, and encrypted PDFs (refused), are left to clamd.
 
 1. MFA flows, lockout, Turnstile, email notifications: specified, built in WP1.
 2. Vault, Cloudflare Tunnel, ModSecurity, pgAudit, Wazuh, Loki, backups: stubs/docs (WP7).

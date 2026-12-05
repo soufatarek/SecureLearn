@@ -137,6 +137,11 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": crontab(minute=30, hour=3),
         "options": {"expires": 6 * 3600},
     },
+    "assessment-rescan-pending": {  # WP2: files still PENDING after a scanner outage or lost task
+        "task": "assessment.rescan_pending",
+        "schedule": crontab(minute="*/10"),
+        "options": {"expires": 9 * 60},
+    },
 }
 RETENTION_YEARS = int(os.environ.get("RETENTION_YEARS", "6"))
 if RETENTION_YEARS < 6:  # legal floor, mirrors apps.privacy.services.MIN_RETENTION_YEARS
@@ -267,8 +272,20 @@ TRUSTED_PROXY_IPS = [ipaddress.ip_network(v.strip(), strict=False)
 # --- Request limits ----------------------------------------------------------
 DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024  # 1 MB
 MAX_REQUEST_BODY_BYTES = 1024 * 1024
-FILE_UPLOAD_MAX_MEMORY_SIZE = 0  # no uploads exist
+FILE_UPLOAD_MAX_MEMORY_SIZE = 0  # uploads (WP2) always stream to temp files on the /tmp tmpfs, never into memory
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 1000
+
+# --- Coursework uploads (WP2, D34) ---------------------------------------------------
+# Files live in a Docker volume outside any web root, under a random UUID name with no extension.
+SUBMISSION_UPLOAD_ROOT = Path(os.environ.get("SUBMISSION_UPLOAD_ROOT", BASE_DIR / "var" / "uploads"))
+SUBMISSION_UPLOAD_MAX_BYTES = 10 * 1024 * 1024
+SUBMISSION_UPLOADS_PER_ASSIGNMENT = 5
+UPLOAD_PATH_REGEX = r"^/api/v1/assessment/assignments/[0-9a-f-]{36}/files/$"  # the only route above 1 MB
+UPLOAD_MAX_REQUEST_BODY_BYTES = SUBMISSION_UPLOAD_MAX_BYTES + 256 * 1024  # file + multipart framing
+CLAMAV_HOST = os.environ.get("CLAMAV_HOST", "")  # empty: the scanner is unavailable and files stay PENDING
+CLAMAV_PORT = int(os.environ.get("CLAMAV_PORT", "3310"))
+CLAMAV_TIMEOUT_SECONDS = 60
+AV_SCANNER = "apps.assessment.services.av.ClamdScanner"
 
 # --- DRF ----------------------------------------------------------------------
 REST_FRAMEWORK = {
@@ -288,6 +305,7 @@ REST_FRAMEWORK = {
         "export": "10/hour",  # report/data exports
         "refresh": "30/min",  # POST /auth/refresh/ (RefreshRateThrottle)
         "message": "20/min",  # private messages and forum posts (throttle_scope = "message")
+        "upload": "20/hour",  # coursework uploads (throttle_scope = "upload")
     },
     "DEFAULT_PAGINATION_CLASS": "apps.core.pagination.DefaultPagination",
     "PAGE_SIZE": 25,

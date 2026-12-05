@@ -13,3 +13,8 @@ class PublishedImmutable(Conflict):
 class SodViolation(PermissionDenied):
     default_code = "sod_violation"
     default_detail = "Separation of duties: you cannot act on your own work."
+
+
+class FileNotAvailable(Conflict):
+    default_code = "file_not_available"
+    default_detail = "This file is not available for download."

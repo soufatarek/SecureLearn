@@ -12,12 +12,12 @@ from django.db import connection, transaction
 from django.db.utils import DatabaseError
 
 from apps.academics.models import Enrolment
-from apps.assessment.models import AssessmentType, Assignment, Grade, GradeHistory, Submission
+from apps.assessment.models import AssessmentType, Assignment, Grade, GradeHistory, Submission, SubmissionFile
 from apps.audit.models import AuditLog
 from apps.audit.services import record
 from apps.delivery.models import Message
 
-RLS_TABLES = ["submissions", "assignments", "messages", "quiz_attempts", "quizzes", "user_roles", "users",
+RLS_TABLES = ["submissions", "submission_files", "assignments", "messages", "quiz_attempts", "quizzes", "user_roles", "users",
               "role_permissions", "permissions", "course_offerings", "courses", "departments"]
 
 
@@ -136,3 +136,146 @@ def test_rls_helper_active_student_holds_no_staff_permission(world, postgres_onl
 
     assert has(world.offering_math) is on_x_expected
     assert has(world.offering_cs) is True  # not enrolled there: grant applies
+
+
+# --------------------------------------------------------------------------- submission_files (WP2)
+@pytest.fixture
+def rls_files(rls_world):
+    from django.utils import timezone
+
+    a_cs = Assignment.objects.get(offering=rls_world.offering_cs)
+    a_math = Assignment.objects.get(offering=rls_world.offering_math)
+
+    def make(assignment, student):
+        return SubmissionFile.objects.create(
+            assignment=assignment, student=student, original_filename="f.pdf", extension="pdf",
+            content_type="application/pdf", size_bytes=10, sha256="0" * 64, received_at=timezone.now())
+
+    return {"cs": make(a_cs, rls_world.student), "math": make(a_math, rls_world.student),
+            "other": make(a_math, rls_world.student_other)}
+
+
+@pytest.mark.parametrize("who, expected", [
+    ("student", 2), ("student_other", 1), ("instructor_cs", 1), ("instructor_math", 2), ("hod_cs", 1),
+    ("sysadmin", 0),
+])
+def test_rls_submission_files(rls_world, rls_files, who, expected):
+    with transaction.atomic():
+        _as_app_user(getattr(rls_world, who).pk)
+        assert _visible("submission_files") == expected
+
+
+def test_rls_submission_files_fail_closed_and_owner_only_writes(rls_world, rls_files):
+    with transaction.atomic():
+        _as_app_user(None)
+        assert _visible("submission_files") == 0
+    with transaction.atomic():
+        _as_app_user(rls_world.instructor_cs.pk)  # staff can read but not update scan fields or delete
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE submission_files SET scan_status = 'CLEAN'")
+            assert cursor.rowcount == 0
+        with pytest.raises(DatabaseError), transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("DELETE FROM submission_files")
+    with transaction.atomic():
+        _as_app_user(rls_world.student.pk)
+        with pytest.raises(DatabaseError), transaction.atomic():  # even the owner cannot rewrite the evidence
+            with connection.cursor() as cursor:
+                cursor.execute("UPDATE submission_files SET sha256 = repeat('f', 64)")
+        with pytest.raises(DatabaseError), transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("UPDATE submission_files SET scan_status = 'BOGUS'")
+        with connection.cursor() as cursor:  # RLS: only the student's own rows are reachable by the update at all
+            cursor.execute("UPDATE submission_files SET scan_signature = 'x'")
+            assert cursor.rowcount == 2
+        with pytest.raises(DatabaseError), transaction.atomic():
+            with connection.cursor() as cursor:  # no DELETE policy for lms_app at all
+                cursor.execute("DELETE FROM submission_files")
+
+
+def test_rls_pending_refs_and_scan_counts_functions(rls_world, rls_files):
+    import datetime
+
+    from django.utils import timezone
+
+    from apps.assessment.tasks import pending_file_refs
+
+    with connection.cursor() as cursor:  # the immutability trigger forbids this: switch triggers off for the statement
+        cursor.execute("SET session_replication_role = replica")
+        SubmissionFile.objects.update(received_at=timezone.now() - datetime.timedelta(hours=1))
+        cursor.execute("SET session_replication_role = DEFAULT")
+    with transaction.atomic():
+        _as_app_user(None)  # no RLS visibility, yet the SECURITY DEFINER functions see every row
+        assert _visible("submission_files") == 0
+        assert len(pending_file_refs(300)) == 3
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT scan_status, n FROM submission_file_scan_counts()")
+            assert dict(cursor.fetchall()) == {"PENDING": 3}
+
+
+def test_submission_files_guard_trigger(rls_world, rls_files):
+    """DB-level limits on UPDATE, whatever the caller (here the superuser, so RLS is not what blocks them)."""
+    row = SubmissionFile.objects.get(pk=rls_files["cs"].pk)
+
+    def update(sql, params=None):
+        with pytest.raises(DatabaseError), transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute(f"UPDATE submission_files SET {sql} WHERE id = %s", [*(params or []), str(row.pk)])
+
+    update("sha256 = repeat('e', 64)")
+    update("size_bytes = 99")
+    update("is_late = true")
+    update("extension = 'zip'")
+    update("content_type = 'application/zip'")
+    update("storage_name = gen_random_uuid()")
+    update("received_at = now()")
+    update("student_id = %s", [str(rls_world.student_other.pk)])
+    update("assignment_id = %s", [str(rls_files["other"].assignment_id)])
+    update("original_filename = 'something else'")
+    update("scan_status = 'BOGUS'")
+    with connection.cursor() as cursor:
+        cursor.execute("UPDATE submission_files SET original_filename = 'redacted' WHERE id = %s", [str(row.pk)])
+        cursor.execute("UPDATE submission_files SET scan_status = 'CLEAN', scan_attempts = 1 WHERE id = %s", [str(row.pk)])
+    update("scan_status = 'PENDING'")  # a decided file never goes back
+    update("scan_status = 'INFECTED'")
+    row.refresh_from_db()
+    assert row.original_filename == "redacted" and row.scan_status == "CLEAN"
+
+
+def test_rls_submission_files_insert_is_pending_only(rls_world):
+    """A row is born unscanned: lms_app (the owner, under RLS) cannot insert a verdict."""
+    from django.utils import timezone
+
+    assignment = Assignment.objects.get(offering=rls_world.offering_cs)
+
+    def make(**extra):
+        return SubmissionFile.objects.create(
+            assignment=assignment, student=rls_world.student, original_filename="f.pdf", extension="pdf",
+            content_type="application/pdf", size_bytes=10, sha256="0" * 64, received_at=timezone.now(), **extra)
+
+    with transaction.atomic():
+        _as_app_user(rls_world.student.pk)
+        for verdict in ({"scan_status": "CLEAN"}, {"scan_status": "INFECTED"}, {"scanned_at": timezone.now()},
+                        {"scan_signature": "x"}, {"scan_attempts": 3}):
+            with pytest.raises(DatabaseError), transaction.atomic():
+                make(**verdict)
+        make()  # an unscanned receipt is fine
+        assert _visible("submission_files") == 1
+
+
+def test_erasure_restores_the_callers_rls_user(rls_world, rls_files):
+    from apps.core.db import set_rls_user
+    from apps.privacy.services import anonymise_user
+
+    def guc():
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT current_setting('app.current_user_id', true)")
+            return cursor.fetchone()[0] or ""
+
+    set_rls_user(rls_world.registrar.pk)
+    anonymise_user(rls_world.student)
+    assert guc() == str(rls_world.registrar.pk)  # the handler's identity survives the erasure
+    assert set(SubmissionFile.objects.filter(student=rls_world.student).values_list("original_filename", flat=True)) == {"redacted"}
+    set_rls_user(None)
+    anonymise_user(rls_world.student_other)  # the retention task has no RLS user at all
+    assert guc() == ""

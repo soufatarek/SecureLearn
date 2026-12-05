@@ -24,6 +24,7 @@ from apps.assessment.models import (
     Quiz,
     QuizAttempt,
     Submission,
+    SubmissionFile,
 )
 
 from .services.quiz import visible_answers, MARKS_KEY
@@ -333,3 +334,42 @@ class DecisionSerializer(StrictSerializer):
     decision = serializers.ChoiceField(choices=[GradeRequestStatus.APPROVED, GradeRequestStatus.REJECTED])
     note = serializers.CharField(max_length=2000)
     final_score = serializers.DecimalField(min_value=0, required=False, allow_null=True, **SCORE)
+
+
+# --------------------------------------------------------------------------- coursework files (WP2)
+def _utc_iso(value) -> str:
+    import datetime as _dt
+
+    return value.astimezone(_dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+class SubmissionFileReceiptSerializer(StrictModelSerializer):
+    """The receipt a student keeps: metadata and the SHA-256, never the content or a storage path."""
+
+    assignment_id = serializers.UUIDField(read_only=True)
+    received_at = serializers.SerializerMethodField()
+    receipt = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SubmissionFile
+        fields = ["id", "assignment_id", "original_filename", "extension", "size_bytes", "sha256", "received_at",
+                  "is_late", "scan_status", "receipt"]
+        read_only_fields = fields
+
+    def get_received_at(self, obj) -> str:
+        return _utc_iso(obj.received_at)
+
+    def get_receipt(self, obj) -> str:
+        stamp = _utc_iso(obj.received_at).removesuffix("Z")
+        return f"SecureLearn receipt {obj.pk}: SHA-256 {obj.sha256} received {stamp} UTC"
+
+
+class StaffSubmissionFileSerializer(SubmissionFileReceiptSerializer):
+    student = serializers.SerializerMethodField()
+
+    class Meta(SubmissionFileReceiptSerializer.Meta):
+        fields = SubmissionFileReceiptSerializer.Meta.fields + ["student"]
+        read_only_fields = fields
+
+    def get_student(self, obj) -> dict:
+        return {"id": str(obj.student_id), "full_name": obj.student.full_name}

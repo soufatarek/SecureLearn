@@ -110,6 +110,30 @@ target and path:
   as `' OR 1=1 --`, `<script>...</script>` or `../../etc/passwd`, is still refused with HTTP 403.
 * `10004`: adds `cf_connecting_ip=<address>` to scored requests from cloudflared. ModSecurity's own `client_ip`
   remains the TCP peer, so use this value to identify the client.
+* `10005`, `10006`: `multipart/form-data` (Content-Type compared lower-cased) is refused with HTTP 415 everywhere except a
+  POST to the coursework upload route (`/api/v1/assessment/assignments/<id>/files/`). `MODSEC_REQ_BODY_LIMIT` is 11 MiB so that route can carry a
+  10 MiB file, while `MODSEC_REQ_BODY_NOFILES_LIMIT` keeps every non-file body at 1 MiB. Before shipping, test a PDF, a DOCX
+  and a ZIP upload through `--profile waf`; if a CRS rule gives a false positive, add a narrow exclusion (rule id plus
+  that path) and never disable the `MULTIPART_STRICT_ERROR` checks.
+
+### Coursework uploads and ClamAV (WP2)
+
+* Files are stored in the `uploads` volume (`/var/lib/securelearn/uploads`, mode 0700, owner uid 10001), mounted in
+  `backend` and `worker` only. nginx never serves them: downloads go through the authorised API endpoint.
+* ClamAV is two services. `clamav` (clamd, pinned image tag) needs about 1.5 to 3 GB RAM and sits on the internal `scan`
+  network with the worker only: it has no internet route. `freshclam` downloads signatures into the shared `clamav_db`
+  volume from its own outbound network `clamav_updates` (`database.clamav.net:443`, see the egress allow-list; pass both
+  subnets in `EGRESS_SUBNET`). The first start downloads signatures (minutes). Until clamd is healthy, uploads stay
+  `PENDING` and cannot be downloaded (fail closed); the worker retries with backoff and a beat task re-queues stragglers
+  every 10 minutes (`assessment.rescan_pending`). After an outage run `python manage.py rescan_pending_uploads`, which
+  also moves orphaned files (stored but never recorded, older than 1 hour) to `orphans/` (read-only, never deleted).
+* Folders in the volume: `files/` (PENDING), `clean/` (moved there only by the scan worker; the only folder downloads
+  read), `quarantine/` (INFECTED), `orphans/`, `tmp/`. Do not move files between them by hand.
+* Watch the worker log and SIEM for `upload.malware`; infected files move to `quarantine/` (read-only) and are never served.
+  Alert on `upload.clean_without_file`: a row says CLEAN but the worker never promoted the file (status changed outside
+  the scanner, or the file was removed). The download refuses it.
+* Non-prod only: `EICAR` test files are detected by clamd. Create them inside a container, because Windows Defender
+  quarantines the file on the host.
 
 **What the audit log contains.** Parts `AHZ` omit request and response headers and bodies, but part `H` records
 `Matched Data` for each rule that fires, including a fragment of the inspected value. That is why rules `10001` and

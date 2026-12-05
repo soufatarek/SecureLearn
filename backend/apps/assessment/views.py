@@ -4,12 +4,15 @@ time comes from the server clock (R-TIME)."""
 
 from __future__ import annotations
 
+import logging
+
 from django.db import transaction
-from django.http import Http404
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import generics, status
-from rest_framework.exceptions import NotFound, PermissionDenied
+from rest_framework.exceptions import MethodNotAllowed, NotAuthenticated, NotFound, PermissionDenied, ValidationError
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -25,16 +28,20 @@ from apps.assessment.models import (
     Question,
     Quiz,
     QuizAttempt,
+    ScanStatus,
     Submission,
+    SubmissionFile,
 )
-from apps.audit.services import Outcome, record
+from apps.audit.services import DENIAL_AUDITED_ATTR, Outcome, record
+from apps.core.authentication import CsrfFailed
 from apps.core.exceptions import error_body
+from apps.core.pagination import DefaultPagination
 from apps.core.params import enum_param
 from apps.rbac.permissions import ScopedQuerysetMixin, required_for
 from apps.rbac.services import has_permission, require, scope_filter, target_for
 
 from . import serializers as s
-from .services import grading, quiz as quiz_svc, submissions
+from .services import grading, quiz as quiz_svc, submissions, uploads
 from .services.common import (
     deny_if_student_rule,
     forbid_student_of,
@@ -43,8 +50,11 @@ from .services.common import (
     get_scoped_staff,
     offering_of,
 )
-from .services.errors import Conflict, PublishedImmutable
+from .services.errors import Conflict, FileNotAvailable, PublishedImmutable
+from .upload_handlers import LimitedTemporaryFileUploadHandler
 from .tasks import compute_similarity
+
+logger = logging.getLogger("securelearn.security")
 
 
 def scoped(view, queryset):
@@ -155,6 +165,134 @@ class OwnSubmissionView(APIView):
             user=request.user, assignment=assignment, answer_html=data.validated_data["answer_html"], request=request)
         return Response(s.OwnSubmissionSerializer(sub).data,
                         status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+
+
+class ReadOrPostOnlyMixin:
+    """Coursework files are never replaced, edited or deleted by the app: every other method is a 405
+    (answered before authentication and permission checks, so it reveals nothing)."""
+
+    def initial(self, request, *args, **kwargs):
+        if request.method not in self.read_methods + self.write_methods:
+            raise MethodNotAllowed(request.method)
+        super().initial(request, *args, **kwargs)
+
+    read_methods: tuple[str, ...] = ("GET", "HEAD", "OPTIONS")
+    write_methods: tuple[str, ...] = ()
+
+
+class AssignmentFilesView(ReadOrPostOnlyMixin, APIView):
+    """POST: a student uploads one coursework file (D34). GET: staff list the files of an assignment."""
+
+    required_permissions = {"GET": "submission.view", "POST": "submission.create_own"}
+    parser_classes = [MultiPartParser]
+    paginated = True
+    write_methods = ("POST",)
+
+    @property
+    def throttle_scope(self):  # uploads are throttled ("upload"); reading is not
+        request = getattr(self, "request", None)
+        return "upload" if request is not None and request.method == "POST" else None
+
+    def initial(self, request, *args, **kwargs):
+        if request.method == "POST":
+            # Refuse before a single body byte is parsed or spooled to disk: the real checks run later (they need
+            # the body for the CSRF form field), so an unauthenticated caller must not get that far.
+            if not request.META.get("HTTP_AUTHORIZATION", "").startswith("Bearer "):
+                raise NotAuthenticated()
+            if not request.META.get("HTTP_X_CSRFTOKEN") and not getattr(request._request, "_dont_enforce_csrf_checks", False):
+                # Not yet authenticated, so there is no actor to audit; tell the handler not to authenticate (and parse
+                # the body) just to write a denial row.
+                setattr(request, DENIAL_AUDITED_ATTR, True)
+                raise CsrfFailed()
+            # DRF's CSRF check parses the body, so the streaming, size-capped handler must be installed first.
+            request._request.upload_handlers = [LimitedTemporaryFileUploadHandler(request._request)]
+        super().initial(request, *args, **kwargs)
+
+    def post(self, request, assignment_id):
+        # "_own" codes cannot scope Assignment rows, so reachability uses the enrolled-student view code.
+        assignment = get_scoped(request.user, Assignment, "assignment.view_enrolled", pk=assignment_id)
+        fields = request.data  # parses the body now (the size-capped handler sets the flag below while parsing)
+        if getattr(request._request, "upload_too_large", False):
+            raise ValidationError({"file": [uploads.R_SIZE]})
+        unknown = (set(fields.keys()) | set(request.FILES.keys())) - {"file"}
+        if unknown:
+            raise ValidationError({key: ["Unknown field."] for key in sorted(unknown)})
+        files = request.FILES.getlist("file")
+        if len(files) != 1:
+            raise ValidationError({"file": ["Exactly one file is required."]})
+        row = uploads.submit_file(user=request.user, assignment=assignment, uploaded_file=files[0], request=request)
+        return Response(s.SubmissionFileReceiptSerializer(row).data, status=status.HTTP_201_CREATED)
+
+    def get(self, request, assignment_id):
+        get_scoped_staff(request.user, Assignment, "submission.view", pk=assignment_id)
+        qs = scope_filter(request.user, SubmissionFile.objects.filter(assignment_id=assignment_id)
+                          .select_related("student"), "submission.view").order_by("-received_at", "id")
+        paginator = DefaultPagination()
+        page = paginator.paginate_queryset(qs, request)
+        return paginator.get_paginated_response(s.StaffSubmissionFileSerializer(page, many=True).data)
+
+
+class OwnAssignmentFilesView(ReadOrPostOnlyMixin, APIView):
+    """GET: the student's own files for an assignment, newest first."""
+
+    required_permissions = {"GET": "submission.view_own"}
+
+    def get(self, request, assignment_id):
+        get_scoped(request.user, Assignment, "assignment.view_enrolled", pk=assignment_id)
+        qs = scope_filter(request.user, SubmissionFile.objects.filter(assignment_id=assignment_id),
+                          "submission.view_own").order_by("-received_at", "id")
+        return Response(s.SubmissionFileReceiptSerializer(qs, many=True).data)
+
+
+def _scoped_file(request, pk) -> SubmissionFile:
+    """One file the caller may see: their own, else (staff) through the submission.view scope with D25."""
+    own = scope_filter(request.user, SubmissionFile.objects.filter(pk=pk, student=request.user),
+                       "submission.view_own").first()
+    if own is not None:
+        return own
+    return get_scoped_staff(request.user, SubmissionFile, "submission.view", pk=pk)
+
+
+class SubmissionFileDetail(ReadOrPostOnlyMixin, APIView):
+    required_permissions = {"GET": ("submission.view", "submission.view_own")}
+
+    def get(self, request, pk):
+        row = _scoped_file(request, pk)
+        serializer = s.SubmissionFileReceiptSerializer if row.student_id == request.user.pk \
+            else s.StaffSubmissionFileSerializer
+        return Response(serializer(row).data)
+
+
+class SubmissionFileDownload(ReadOrPostOnlyMixin, APIView):
+    """Only a CLEAN file is ever served (fail closed), as an attachment, never inline. GET only (no HEAD)."""
+
+    read_methods = ("GET", "OPTIONS")
+
+    required_permissions = {"GET": ("submission.view", "submission.view_own")}
+
+    def get(self, request, pk):
+        row = _scoped_file(request, pk)
+        if row.scan_status != ScanStatus.CLEAN:
+            record("submission_file.download", request=request, object_type="submission_file", object_id=row.pk,
+                   outcome=Outcome.DENIED)
+            raise FileNotAvailable()
+        try:
+            handle = open(uploads.path_for(row), "rb")  # clean/ only: the worker moves a file there after a CLEAN scan
+        except OSError:
+            # The row says CLEAN but the scan worker never promoted the file: the status was changed outside the
+            # scanner (for example by SQL) or the file was removed. Never served; audited and alerted as tampering.
+            record("submission_file.download", request=request, object_type="submission_file", object_id=row.pk,
+                   outcome=Outcome.DENIED)
+            logger.error("clean row without a promoted file",
+                         extra={"event": "upload.clean_without_file", "file_id": str(row.pk)})
+            raise FileNotAvailable() from None
+        record("submission_file.download", request=request, object_type="submission_file", object_id=row.pk)
+        response = FileResponse(handle, as_attachment=True, filename=f"submission-{row.pk}.{row.extension}",
+                                content_type=row.content_type)
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Content-Security-Policy"] = "default-src 'none'; sandbox"
+        response["Cross-Origin-Resource-Policy"] = "same-origin"
+        return response
 
 
 class SubmissionList(ScopedQuerysetMixin, generics.ListAPIView):

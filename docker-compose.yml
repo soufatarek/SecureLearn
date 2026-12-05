@@ -13,9 +13,12 @@
 #   test     backend tests on PostgreSQL
 #
 # Networks: edge (fixed 172.31.250.0/24: nginx, waf, cloudflared) -> app (internal:
-# nginx/waf<->backend) -> data (internal, no internet route: backend/worker<->postgres/redis).
-# "egress" gives the backend/worker outbound access for HIBP, SMTP and Turnstile only; restrict
-# it with the host egress allow-list (deploy/hardening/egress-allowlist.sh). No database or Redis
+# nginx/waf<->backend) -> data (internal, no internet route: backend/worker<->postgres/redis);
+# scan (internal: worker<->clamd only, the backend is not on it).
+# "egress" gives the backend/worker outbound access for HIBP, SMTP and Turnstile only. The freshclam container
+# (ClamAV signature updates, database.clamav.net) has its own outbound network "clamav_updates"; clamd itself has no
+# internet route. Restrict both outbound networks with the host egress allow-list
+# (deploy/hardening/egress-allowlist.sh, EGRESS_SUBNET takes both subnets). No database or Redis
 # port is published. The fixed edge addresses of cloudflared (.2) and waf (.3) are the only peers
 # nginx trusts for CF-Connecting-IP (deploy/nginx/nginx.conf).
 
@@ -53,6 +56,10 @@ x-backend-env: &backend-env
   # WebAuthn relying party and public origin (reset links). Local defaults; prod.yml requires real values.
   WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-localhost}
   FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-https://localhost:8443}
+  SUBMISSION_UPLOAD_ROOT: /var/lib/securelearn/uploads   # coursework files (WP2): the `uploads` volume, outside any web root
+  # prod settings refuse to load without it. Only the worker is on the internal `scan` network, so only the worker
+  # can actually reach clamd; the backend never scans.
+  CLAMAV_HOST: clamav
   ALLOW_LOCALHOST_ORIGIN: "true"   # LOCAL ONLY: accepts localhost RP ID/origin; deploy/compose/prod.yml forces false
 
 x-backend-secrets: &backend-secrets
@@ -200,7 +207,9 @@ services:
     <<: *hardening
     environment: *backend-env
     secrets: *backend-secrets
-    tmpfs: [/tmp]
+    tmpfs: [/tmp]   # multipart uploads stream to temp files here (never into memory)
+    volumes:
+      - uploads:/var/lib/securelearn/uploads
     networks: [app, data, egress]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -215,12 +224,78 @@ services:
     command: ["celery", "-A", "config", "worker", "-B", "-s", "/tmp/celerybeat-schedule", "--loglevel=INFO", "--concurrency=2"]
     secrets: *backend-secrets
     tmpfs: [/tmp]
-    networks: [data, egress]
+    volumes:
+      - uploads:/var/lib/securelearn/uploads
+    networks: [data, egress, scan]
     healthcheck:
       disable: true
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
+
+  # ClamAV (WP2, D34), split in two so the scanner has no internet route at all:
+  #   clamav     clamd only, on the internal `scan` network (worker <-> clamd). Needs about 1.5 to 3 GB RAM.
+  #   freshclam  signature updates only, on its own outbound network `clamav_updates`
+  #              (database.clamav.net:443), writes the shared clamav_db volume that clamd reads (clamd reloads it).
+  # The first start downloads the signature database (minutes); clamd waits for it. Until clamd is healthy,
+  # uploads stay PENDING and cannot be downloaded.
+  freshclam:
+    image: clamav/clamav:1.4.7
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # /init chowns and chmods the database volume and /run/clamav (CHOWN, FOWNER), freshclam initialises as root in a
+    # clamav-owned directory (DAC_OVERRIDE), then it drops to the clamav user. Verified with --cap-drop ALL + these.
+    cap_add: [SETUID, SETGID, CHOWN, FOWNER, DAC_OVERRIDE]
+    read_only: true
+    restart: unless-stopped
+    environment:
+      CLAMAV_NO_CLAMD: "true"
+    volumes:
+      - clamav_db:/var/lib/clamav
+    # /var/log/clamav must belong to the clamav user (uid 100, gid 101): freshclam drops to it before opening its
+    # log, and a root-owned tmpfs makes the first-download path ("main.cvd missing") fail and crash-loop.
+    tmpfs: ["/tmp", "/run", "/var/log/clamav:uid=100,gid=101,mode=0755"]
+    networks: [clamav_updates]
+    pids_limit: 100
+    mem_limit: 512m
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /var/lib/clamav/main.cvd -o -s /var/lib/clamav/main.cld"]
+      interval: 30s
+      timeout: 5s
+      retries: 20
+      start_period: 120s
+
+  clamav:
+    image: clamav/clamav:1.4.7
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, FOWNER]   # no DAC_OVERRIDE needed: /init chowns the volume, clamd runs as clamav
+    read_only: true
+    restart: unless-stopped
+    # "--foreground" makes the image's /init exec clamd directly. Without it /init re-downloads the database
+    # whenever main.cvd is missing (freshclam turns it into main.cld when it patches main), which fails here
+    # (read-only root, no internet) and would crash-loop clamd. The database comes from the freshclam service.
+    command: ["--foreground"]
+    environment:
+      CLAMAV_NO_FRESHCLAMD: "true"
+    volumes:
+      - clamav_db:/var/lib/clamav
+      - ./deploy/clamav/clamd.conf:/etc/clamav/clamd.conf:ro
+    tmpfs: [/tmp, /run]
+    networks: [scan]   # internal: no route to the internet
+    pids_limit: 200
+    mem_limit: 4g
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+    healthcheck:
+      # Not the image's clamdcheck.sh: it asks "localhost", which resolves to ::1 here while clamd listens on IPv4 only.
+      test: ["CMD-SHELL", "[ \"$$(echo PING | nc 127.0.0.1 3310)\" = PONG ]"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 300s
+    depends_on:
+      freshclam: {condition: service_healthy}
 
   nginx:
     build:
@@ -287,7 +362,9 @@ services:
       CORS_HEADER_403_ALLOW_ORIGIN: ""
       CORS_HEADER_403_ALLOW_METHODS: ""
       CORS_HEADER_403_MAX_AGE: ""
-      MODSEC_REQ_BODY_LIMIT: "1048576"
+      # Multipart is accepted only on the coursework upload route (rule 10005); non-file bodies stay capped at 1 MB.
+      MODSEC_REQ_BODY_LIMIT: "11534336"
+      MODSEC_REQ_BODY_NOFILES_LIMIT: "1048576"
       MODSEC_AUDIT_LOG_FORMAT: JSON
       MODSEC_AUDIT_LOG: /dev/stdout
       MODSEC_AUDIT_LOG_PARTS: "AHZ"   # no B/F: request/response headers would log Cookie and Set-Cookie; no bodies
@@ -401,11 +478,15 @@ networks:
         - subnet: 172.31.251.0/24
           ip_range: 172.31.251.128/25   # dynamic allocation stays clear of the pinned .4
   data: {internal: true}
+  scan: {internal: true}   # worker <-> clamd (INSTREAM); no route out, the backend does not join
+  clamav_updates: {}       # freshclam only (database.clamav.net:443); nothing else is attached
   egress: {}
   logging: {internal: true}
 
 volumes:
   pgdata: {}
+  uploads: {}   # coursework files (WP2): backend + worker only, never served by nginx
+  clamav_db: {}   # ClamAV signature database
   wal_archive: {}
   vault_rendered: {}
   loki_data: {}

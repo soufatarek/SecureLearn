@@ -1,5 +1,7 @@
-"""Assessment: assignments, submissions, quizzes, questions, quiz_attempts, grades, grade_history,
-plus extension table grade_change_requests (E1). FROZEN (see SPEC change control)."""
+"""Assessment: assignments, submissions, submission_files (WP2, D34), quizzes, questions, quiz_attempts,
+grades, grade_history, plus extension table grade_change_requests (E1). FROZEN (see SPEC change control)."""
+
+import uuid
 
 from django.conf import settings
 from django.db import models
@@ -32,8 +34,8 @@ class Assignment(UUIDModel):
 
 
 class Submission(UUIDModel):
-    """Typed online answer (no uploads). submitted_at/is_late are set from server time only.
-    Postgres RLS: owner and course staff (core migration 0001)."""
+    """Typed online answer. File uploads live in SubmissionFile (WP2). submitted_at/is_late are set from
+    server time only. Postgres RLS: owner and course staff (core migration 0001)."""
 
     assignment = models.ForeignKey(Assignment, on_delete=models.PROTECT, related_name="submissions")
     student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="submissions")
@@ -53,6 +55,51 @@ class Submission(UUIDModel):
                 | (models.Q(similarity_score__gte=0) & models.Q(similarity_score__lte=100)),
                 name="submissions_similarity_0_100",
             ),
+        ]
+
+
+class ScanStatus(models.TextChoices):
+    PENDING = "PENDING"
+    CLEAN = "CLEAN"
+    INFECTED = "INFECTED"
+
+
+MAX_SUBMISSION_FILE_BYTES = 10 * 1024 * 1024
+
+
+class SubmissionFile(UUIDModel):
+    """A coursework file (D34). Rows are never deleted by the app. The bytes live outside the database under
+    ``SUBMISSION_UPLOAD_ROOT`` as ``<storage_name>`` (no extension). ``original_filename`` is display text only
+    and never reaches a path, header or log. Downloadable only when scan_status is CLEAN (fail closed).
+    Postgres RLS mirrors submissions (assessment migration 0003)."""
+
+    assignment = models.ForeignKey(Assignment, on_delete=models.PROTECT, related_name="files")
+    student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="submission_files")
+    original_filename = models.TextField()
+    extension = models.CharField(max_length=8)
+    content_type = models.CharField(max_length=100)  # canonical type from the allowlist, never the client's
+    size_bytes = models.PositiveIntegerField()
+    sha256 = models.CharField(max_length=64)
+    storage_name = models.UUIDField(unique=True, default=uuid.uuid4, editable=False)
+    received_at = models.DateTimeField()  # server clock (R-TIME)
+    is_late = models.BooleanField(default=False)
+    scan_status = models.CharField(max_length=16, choices=ScanStatus.choices, default=ScanStatus.PENDING)
+    scan_signature = models.CharField(max_length=200, blank=True, default="")
+    scanned_at = models.DateTimeField(null=True, blank=True)
+    scan_attempts = models.PositiveSmallIntegerField(default=0)
+
+    rbac = via_offering("assignment__offering", owner=("student_id",))
+
+    class Meta:
+        db_table = "submission_files"
+        indexes = [models.Index(fields=["assignment", "student", "received_at"], name="subfiles_asg_stu_recv")]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(extension__in=["pdf", "docx", "zip"]),
+                                   name="submission_files_extension_valid"),
+            models.CheckConstraint(
+                condition=models.Q(size_bytes__gt=0) & models.Q(size_bytes__lte=MAX_SUBMISSION_FILE_BYTES),
+                name="submission_files_size_valid"),
+            enum_check("scan_status", ScanStatus, "submission_files_scan_status_valid"),
         ]
 
 
