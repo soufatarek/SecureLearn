@@ -78,7 +78,7 @@ cd frontend && npm ci && npm run lint && npm test && npm run build
 | `docs/SRS_CONFORMANCE_SPEC.md` | Work packages that close the gaps to the SRS |
 | `docs/api/` | `openapi.yaml`, Postman collections and how to run them |
 | `loadtest/` | k6 exam-peak load test (500 users), a separate Compose project that runs beside any other stack |
-| `security-tests/` | DAST scripts (added by a later work package) |
+| `security-tests/` | DAST scripts: pytest black-box suite and the authenticated ZAP scan (`run_dast.sh`) |
 | `docs/ops/` | Deployment, secrets and key rotation, backups (AES-256), logging, hardening, incident response |
 | `docs/evidence/` | Test and drill evidence |
 

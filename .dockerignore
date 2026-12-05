@@ -8,3 +8,4 @@ secrets-loadtest
 backend
 loadtest/out
 docs
+deploy/loadtest/nginx.loadtest.conf

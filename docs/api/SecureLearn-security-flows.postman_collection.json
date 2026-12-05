@@ -67,7 +67,8 @@
           "path": [
             "api",
             "v1",
-            "csrf"
+            "csrf",
+            ""
           ]
         }
       },
@@ -108,7 +109,8 @@
             "api",
             "v1",
             "auth",
-            "login"
+            "login",
+            ""
           ]
         },
         "body": {
@@ -159,7 +161,8 @@
             "auth",
             "login",
             "mfa",
-            "totp"
+            "totp",
+            ""
           ]
         },
         "body": {
@@ -205,7 +208,8 @@
             "api",
             "v1",
             "auth",
-            "me"
+            "me",
+            ""
           ]
         }
       },
@@ -241,7 +245,8 @@
             "api",
             "v1",
             "auth",
-            "refresh"
+            "refresh",
+            ""
           ]
         }
       },
@@ -278,7 +283,8 @@
             "api",
             "v1",
             "auth",
-            "refresh"
+            "refresh",
+            ""
           ]
         }
       },
@@ -316,7 +322,8 @@
             "v1",
             "records",
             "transcripts",
-            "{{other_student_id}}"
+            "{{other_student_id}}",
+            ""
           ]
         }
       },
@@ -351,7 +358,8 @@
             "api",
             "v1",
             "auth",
-            "logout"
+            "logout",
+            ""
           ]
         }
       },
@@ -387,7 +395,8 @@
             "api",
             "v1",
             "auth",
-            "me"
+            "me",
+            ""
           ]
         }
       },
@@ -430,7 +439,8 @@
           "path": [
             "api",
             "v1",
-            "csrf"
+            "csrf",
+            ""
           ]
         }
       },
@@ -471,7 +481,8 @@
             "api",
             "v1",
             "auth",
-            "login"
+            "login",
+            ""
           ]
         },
         "body": {
@@ -522,7 +533,8 @@
             "auth",
             "login",
             "mfa",
-            "totp"
+            "totp",
+            ""
           ]
         },
         "body": {
@@ -568,7 +580,8 @@
             "api",
             "v1",
             "auth",
-            "refresh"
+            "refresh",
+            ""
           ]
         }
       },
@@ -616,7 +629,8 @@
             "api",
             "v1",
             "auth",
-            "refresh"
+            "refresh",
+            ""
           ]
         }
       },
@@ -653,7 +667,8 @@
             "api",
             "v1",
             "auth",
-            "refresh"
+            "refresh",
+            ""
           ]
         }
       },
@@ -699,7 +714,8 @@
             "api",
             "v1",
             "auth",
-            "me"
+            "me",
+            ""
           ]
         }
       },

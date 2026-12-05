@@ -33,3 +33,8 @@ AGENTS.md
 
 # load-test credentials for synthetic accounts (mint_loadtest_sessions output)
 loadtest/out/
+
+# DAST scratch (credentials of synthetic accounts)
+security-tests/out/
+security-tests/evidence-out/
+deploy/loadtest/nginx.loadtest.conf

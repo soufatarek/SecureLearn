@@ -41,6 +41,8 @@ numbers and the spec, do not change the thresholds.
 
 ```sh
 sh deploy/scripts/init-secrets.sh secrets-loadtest     # once: the load-test project's OWN secrets (never ./secrets)
+# nginx.conf copy with the per-address connection limit raised (500 users share one address); git-ignored, regenerate each time
+sed 's/limit_conn perip 50;/limit_conn perip 5000;/' deploy/nginx/nginx.conf > deploy/loadtest/nginx.loadtest.conf
 export DEMO_PASSWORD="$(openssl rand -base64 18)"      # synthetic accounts only; not needed again after the run
 LT="docker compose -p securelearn-loadtest -f docker-compose.yml -f deploy/compose/loadtest.yml"
 $LT up -d --build nginx backend worker                  # migrate runs first (own empty database)
@@ -67,8 +69,11 @@ folder is mounted at `/out`); the summary is also printed. The stack is reachabl
   yet: each virtual user sets its two cookies, fetches `/api/v1/csrf/`, and calls `POST /api/v1/auth/refresh/` once.
 * Requests go to `https://nginx:8443` with `Host: localhost:8443` and `Origin: https://localhost:8443`, which Django
   already allows, so no allowed-host change is needed.
-* `deploy/loadtest/rate-limits.loadtest.conf` replaces nginx's zone file (same names; `api 2000r/s`, `auth 600r/m`)
-  because all virtual users share one address; `DEMO_THROTTLE_ANON=2000/min` and `DEMO_THROTTLE_USER=1000/min` do the same for
+* `deploy/loadtest/rate-limits.loadtest.conf` replaces nginx's zone file (same names; `api 2000r/s`, `auth 12000r/m`: every
+  virtual user polls `/auth/me/`, which sits under the auth zone) and `deploy/loadtest/nginx.loadtest.conf` raises
+  `limit_conn perip` from 50 to 5000, because all virtual users share one address (the first run on 2026-12-05 failed its
+  failure-rate and checks thresholds purely on these two limits: 503 from `perip` and 429 on `/auth/me/`, see
+  `docs/evidence/loadtest/2026-12-05/run1-before-harness-fix/`); `DEMO_THROTTLE_ANON=2000/min` and `DEMO_THROTTLE_USER=1000/min` do the same for
   DRF (`GET /csrf/` is anonymous: 30/min per address in production). Every other control stays on.
 * `page_load_ms` approximates a page load: the time to fetch `/` plus its `/assets/` scripts and styles in one batch,
   with no browser rendering. It runs in 10 % of iterations. Take the real figure with Lighthouse:
@@ -80,5 +85,7 @@ generate the report, and save its JSON as `docs/evidence/loadtest/<date>/lightho
 
 ## Evidence status
 
-The k6 run, the Lighthouse run and the host specification are produced by the person who runs this sequence; none were
-recorded when the script was written.
+Recorded on 2026-12-05 in `docs/evidence/loadtest/2026-12-05/` (`RESULTS.md` explains it): with the shipped configuration (gunicorn
+3 workers x 2 threads) on the development host the failure-rate, checks and `page_load_ms` thresholds pass and the **API latency
+thresholds fail** (median 932.8 ms, p95 2463.6 ms; thresholds unchanged). A supplementary run with 8 gunicorn workers gave
+median 130.6 ms and p95 1085.4 ms. Host specification: `host-spec.txt` there. Lighthouse on `/login`: `lighthouse.json`.

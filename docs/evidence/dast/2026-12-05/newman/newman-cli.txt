@@ -1,0 +1,129 @@
+== part 1 (requests 1 to 9)
+newman
+
+SecureLearn security flows
+
+→ 1. csrf
+  GET https://localhost:8443/api/v1/csrf/ [200 OK, 965B, 63ms]
+  ✓  status 200
+  ✓  csrf token present
+
+→ 2. login (password stage)
+  GET https://localhost:8443/api/v1/csrf/ [200 OK, 965B, 32ms]
+  POST https://localhost:8443/api/v1/auth/login/ [200 OK, 872B, 114ms]
+  ✓  status 200
+  ✓  second factor requested for staff
+
+→ 3. login/mfa/totp
+  GET https://localhost:8443/api/v1/csrf/ [200 OK, 1.07kB, 35ms]
+  POST https://localhost:8443/api/v1/auth/login/mfa/totp/ [200 OK, 1.71kB, 70ms]
+  ✓  status 200
+
+→ 4. me
+  GET https://localhost:8443/api/v1/auth/me/ [200 OK, 1.63kB, 27ms]
+  ✓  status 200
+  ✓  no secrets in body
+
+→ 5. refresh (first rotation)
+  GET https://localhost:8443/api/v1/csrf/ [200 OK, 1.07kB, 35ms]
+  POST https://localhost:8443/api/v1/auth/refresh/ [200 OK, 1.53kB, 41ms]
+  ✓  status 200
+
+→ 6. refresh (second rotation: the first cookie is now two generations old)
+  GET https://localhost:8443/api/v1/csrf/ [200 OK, 1.07kB, 20ms]
+  POST https://localhost:8443/api/v1/auth/refresh/ [200 OK, 1.53kB, 28ms]
+  ✓  status 200
+
+→ 7. other student transcript (expect 403 or 404)
+  GET https://localhost:8443/api/v1/records/transcripts/966080c8-f06d-4139-8767-79d39c392a8d/ [403 Forbidden, 994B, 39ms]
+  ✓  refused
+
+→ 8. logout
+  GET https://localhost:8443/api/v1/csrf/ [200 OK, 1.07kB, 19ms]
+  POST https://localhost:8443/api/v1/auth/logout/ [204 No Content, 918B, 38ms]
+  ✓  status 204
+
+→ 9. me with the old token (expect 401)
+  GET https://localhost:8443/api/v1/auth/me/ [401 Unauthorized, 895B, 28ms]
+  ✓  status 401
+
+┌─────────────────────────┬───────────────────┬───────────────────┐
+│                         │          executed │            failed │
+├─────────────────────────┼───────────────────┼───────────────────┤
+│              iterations │                 1 │                 0 │
+├─────────────────────────┼───────────────────┼───────────────────┤
+│                requests │                14 │                 0 │
+├─────────────────────────┼───────────────────┼───────────────────┤
+│            test-scripts │                 9 │                 0 │
+├─────────────────────────┼───────────────────┼───────────────────┤
+│      prerequest-scripts │                10 │                 0 │
+├─────────────────────────┼───────────────────┼───────────────────┤
+│              assertions │                12 │                 0 │
+├─────────────────────────┴───────────────────┴───────────────────┤
+│ total run duration: 779ms                                       │
+├─────────────────────────────────────────────────────────────────┤
+│ total data received: 3.32kB (approx)                            │
+├─────────────────────────────────────────────────────────────────┤
+│ average response time: 42ms [min: 19ms, max: 114ms, s.d.: 24ms] │
+└─────────────────────────────────────────────────────────────────┘
+
+== part 2 (requests 10 to 16, fresh sign-in with a new TOTP step)
+newman
+
+SecureLearn security flows
+
+→ 10. csrf
+  GET https://localhost:8443/api/v1/csrf/ [200 OK, 965B, 68ms]
+  ✓  status 200
+  ✓  csrf token present
+
+→ 11. login (password stage)
+  GET https://localhost:8443/api/v1/csrf/ [200 OK, 965B, 17ms]
+  POST https://localhost:8443/api/v1/auth/login/ [200 OK, 872B, 92ms]
+  ✓  status 200
+  ✓  second factor requested for staff
+
+→ 12. login/mfa/totp
+  GET https://localhost:8443/api/v1/csrf/ [200 OK, 1.07kB, 16ms]
+  POST https://localhost:8443/api/v1/auth/login/mfa/totp/ [200 OK, 1.71kB, 50ms]
+  ✓  status 200
+
+→ 13. refresh (rotation 1 of 2)
+  GET https://localhost:8443/api/v1/csrf/ [200 OK, 1.07kB, 18ms]
+  POST https://localhost:8443/api/v1/auth/refresh/ [200 OK, 1.53kB, 34ms]
+  ✓  status 200
+
+→ 14. refresh (rotation 2 of 2)
+  GET https://localhost:8443/api/v1/csrf/ [200 OK, 1.07kB, 24ms]
+  POST https://localhost:8443/api/v1/auth/refresh/ [200 OK, 1.53kB, 37ms]
+  ✓  status 200
+
+→ 15. replay the oldest refresh cookie (expect 401 refresh_reuse)
+  GET https://localhost:8443/api/v1/csrf/ [200 OK, 1.07kB, 20ms]
+  POST https://localhost:8443/api/v1/auth/refresh/ [401 Unauthorized, 1.08kB, 45ms]
+  ✓  status 401
+  ✓  error code refresh_reuse
+
+→ 16. me after reuse revoked the family (expect 401)
+  GET https://localhost:8443/api/v1/auth/me/ [401 Unauthorized, 895B, 17ms]
+  ✓  status 401
+
+┌─────────────────────────┬───────────────────┬──────────────────┐
+│                         │          executed │           failed │
+├─────────────────────────┼───────────────────┼──────────────────┤
+│              iterations │                 1 │                0 │
+├─────────────────────────┼───────────────────┼──────────────────┤
+│                requests │                12 │                0 │
+├─────────────────────────┼───────────────────┼──────────────────┤
+│            test-scripts │                 7 │                0 │
+├─────────────────────────┼───────────────────┼──────────────────┤
+│      prerequest-scripts │                 9 │                0 │
+├─────────────────────────┼───────────────────┼──────────────────┤
+│              assertions │                10 │                0 │
+├─────────────────────────┴───────────────────┴──────────────────┤
+│ total run duration: 624ms                                      │
+├────────────────────────────────────────────────────────────────┤
+│ total data received: 2.49kB (approx)                           │
+├────────────────────────────────────────────────────────────────┤
+│ average response time: 36ms [min: 16ms, max: 92ms, s.d.: 22ms] │
+└────────────────────────────────────────────────────────────────┘

@@ -1,0 +1,85 @@
+{
+  "expected": [
+    "__Host-sl_session",
+    "__Host-refresh_token",
+    "__Host-sl_csrf"
+  ],
+  "observed_names": [
+    "__Host-refresh_token",
+    "__Host-sl_csrf",
+    "__Host-sl_session"
+  ],
+  "stages": {
+    "csrf": [
+      {
+        "name": "__Host-sl_csrf",
+        "attributes": {
+          "expires": "Sat, 04 Dec 2027 17:56:13 GMT",
+          "httponly": "",
+          "max-age": "31449600",
+          "path": "/",
+          "samesite": "Strict",
+          "secure": ""
+        },
+        "problems": []
+      }
+    ],
+    "login": [
+      {
+        "name": "__Host-refresh_token",
+        "attributes": {
+          "httponly": "",
+          "path": "/",
+          "samesite": "Strict",
+          "secure": ""
+        },
+        "problems": []
+      },
+      {
+        "name": "__Host-sl_csrf",
+        "attributes": {
+          "expires": "Sat, 04 Dec 2027 17:56:13 GMT",
+          "httponly": "",
+          "max-age": "31449600",
+          "path": "/",
+          "samesite": "Strict",
+          "secure": ""
+        },
+        "problems": []
+      },
+      {
+        "name": "__Host-sl_session",
+        "attributes": {
+          "httponly": "",
+          "path": "/",
+          "samesite": "Strict",
+          "secure": ""
+        },
+        "problems": []
+      }
+    ],
+    "refresh": [
+      {
+        "name": "__Host-refresh_token",
+        "attributes": {
+          "httponly": "",
+          "path": "/",
+          "samesite": "Strict",
+          "secure": ""
+        },
+        "problems": []
+      },
+      {
+        "name": "__Host-sl_session",
+        "attributes": {
+          "httponly": "",
+          "path": "/",
+          "samesite": "Strict",
+          "secure": ""
+        },
+        "problems": []
+      }
+    ]
+  },
+  "problems": []
+}

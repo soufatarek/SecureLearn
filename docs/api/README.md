@@ -3,7 +3,7 @@
 | File | What it is |
 |---|---|
 | `openapi.yaml` | OpenAPI 3 description of every `api/v1/` route, generated offline from the code (drf-spectacular, dev dependency only). No schema URL is served in any environment. |
-| `SecureLearn.postman_collection.json` | Generated from `openapi.yaml` (see below). Not committed until it has been generated and imported once. |
+| `SecureLearn.postman_collection.json` | Generated from `openapi.yaml` (see below) with openapi-to-postmanv2 6.4.6 in a Node 22 container on 2026-12-05: 169 requests, schema v2.1.0. Imported by file only; it has not been run request by request (it holds placeholder values). |
 | `SecureLearn-security-flows.postman_collection.json` | Hand-written session, token and IDOR checks (16 requests with test scripts). |
 | `SecureLearn-local.postman_environment.json` | Variables `base_url`, `email`, `password`, `totp`, `other_student_id`. All blank: **nothing secret is committed**; fill them in Postman only. |
 
@@ -47,5 +47,4 @@ lost-response retry within the 30 s grace window (D32), so the test replays the 
 
 The pre-request script fetches a fresh CSRF token before every unsafe request (Django rotates it when a session starts
 or ends) and sends `Origin: {{base_url}}`; it adds `Authorization: Bearer` everywhere except csrf, login, refresh and
-the replay step. These collections were written against the code and the tests; they have **not** been run inside the
-Postman application in this environment (see the hand-back note).
+the replay step. The security-flow collection was run headlessly with newman (`postman/newman:6-alpine`) against the isolated load-test project on 2026-12-05; the report is in `docs/evidence/dast/2026-12-05/newman/`. It has not been run inside the Postman desktop application.

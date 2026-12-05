@@ -1,0 +1,8 @@
+Host (Windows 11 Pro 10.0.26300, also running the live securelearn.online stack in Docker during the test)
+CPU:      13th Gen Intel Core i7-13620H, 10 cores / 16 logical processors
+RAM:      64 GB (65,240 MB reported by systeminfo)
+Storage:  NVMe SSD (CT2000P5PSSD8)
+Docker:   Docker Desktop 29.9.2, WSL2 VM with 16 CPUs and 31.2 GiB RAM (shared by the live stack and the load-test project)
+Load-test project: securelearn-loadtest (config.settings.demo), nginx + backend (gunicorn 3 workers x 2 threads, default) + worker + postgres 16 + redis
+k6: grafana/k6:1.8.0 in a container on the project's edge network (172.31.240.10)
+Note: the live stack and the Windows desktop were running; the run was not isolated from other host load.

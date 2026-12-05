@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="SecureLearn security flows" tests="7" time="0.601">
+  <testsuite name="10. csrf" id="0177cdf8-cbcf-479d-b888-d644ed0a822f" timestamp="2026-12-05T18:18:56.540Z" tests="2" failures="0" errors="0" time="0.068">
+    <testcase name="status 200" time="0.068" classname="SecureLearnSecurityFlows"/>
+    <testcase name="csrf token present" time="0.068" classname="SecureLearnSecurityFlows"/>
+  </testsuite>
+  <testsuite name="11. login (password stage)" id="d19ce0f1-470b-434c-b0c3-ab80a575d632" timestamp="2026-12-05T18:18:56.540Z" tests="2" failures="0" errors="0" time="0.092">
+    <testcase name="status 200" time="0.092" classname="SecureLearnSecurityFlows"/>
+    <testcase name="second factor requested for staff" time="0.092" classname="SecureLearnSecurityFlows"/>
+  </testsuite>
+  <testsuite name="12. login/mfa/totp" id="e1f0013e-b65c-4425-a89b-8a5123368d28" timestamp="2026-12-05T18:18:56.540Z" tests="1" failures="0" errors="0" time="0.050">
+    <testcase name="status 200" time="0.050" classname="SecureLearnSecurityFlows"/>
+  </testsuite>
+  <testsuite name="13. refresh (rotation 1 of 2)" id="ff827b3d-8ec7-4e1d-8fbf-f62aa7dce861" timestamp="2026-12-05T18:18:56.540Z" tests="1" failures="0" errors="0" time="0.034">
+    <testcase name="status 200" time="0.034" classname="SecureLearnSecurityFlows"/>
+  </testsuite>
+  <testsuite name="14. refresh (rotation 2 of 2)" id="e8574603-89f9-4ac5-8f18-6cb4c5ba0ce2" timestamp="2026-12-05T18:18:56.540Z" tests="1" failures="0" errors="0" time="0.037">
+    <testcase name="status 200" time="0.037" classname="SecureLearnSecurityFlows"/>
+  </testsuite>
+  <testsuite name="15. replay the oldest refresh cookie (expect 401 refresh_reuse)" id="308a09c2-ecec-499d-9a2e-e0f4e928e8d3" timestamp="2026-12-05T18:18:56.540Z" tests="2" failures="0" errors="0" time="0.045">
+    <testcase name="status 401" time="0.045" classname="SecureLearnSecurityFlows"/>
+    <testcase name="error code refresh_reuse" time="0.045" classname="SecureLearnSecurityFlows"/>
+  </testsuite>
+  <testsuite name="16. me after reuse revoked the family (expect 401)" id="3c2b7e72-6c67-4e66-92c8-5cfdd973b1da" timestamp="2026-12-05T18:18:56.540Z" tests="1" failures="0" errors="0" time="0.017">
+    <testcase name="status 401" time="0.017" classname="SecureLearnSecurityFlows"/>
+  </testsuite>
+</testsuites>

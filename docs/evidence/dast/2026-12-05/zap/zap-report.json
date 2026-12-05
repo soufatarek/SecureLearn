@@ -1,0 +1,1877 @@
+{
+	"@programName": "ZAP",
+	"@version": "2.17.0",
+	"@generated": "Sat, 5 Dec 2026 18:15:20",
+	"created": "2026-12-05T18:15:20.891260270Z",
+	"insights":[
+		{
+			"level": "Medium",
+			"reason": "Exceeded High",
+			"site": "https://nginx:8443",
+			"key": "insight.code.4xx",
+			"description": "Percentage of responses with status code 4xx",
+			"statistic": "90"
+		},
+		{
+			"level": "Low",
+			"reason": "Warning",
+			"site": "",
+			"key": "insight.log.error",
+			"description": "ZAP errors logged - see the zap.log file for details",
+			"statistic": "13"
+		},
+		{
+			"level": "Low",
+			"reason": "Warning",
+			"site": "",
+			"key": "insight.log.warn",
+			"description": "ZAP warnings logged - see the zap.log file for details",
+			"statistic": "32"
+		},
+		{
+			"level": "Low",
+			"reason": "Exceeded High",
+			"site": "https://nginx:8443",
+			"key": "insight.response.slow",
+			"description": "Percentage of slow responses",
+			"statistic": "68"
+		},
+		{
+			"level": "Info",
+			"reason": "Informational",
+			"site": "https://nginx:8443",
+			"key": "insight.code.2xx",
+			"description": "Percentage of responses with status code 2xx",
+			"statistic": "9"
+		},
+		{
+			"level": "Info",
+			"reason": "Informational",
+			"site": "https://nginx:8443",
+			"key": "insight.endpoint.ctype.application/json",
+			"description": "Percentage of endpoints with content type application/json",
+			"statistic": "99"
+		},
+		{
+			"level": "Info",
+			"reason": "Informational",
+			"site": "https://nginx:8443",
+			"key": "insight.endpoint.method.DELETE",
+			"description": "Percentage of endpoints with method DELETE",
+			"statistic": "5"
+		},
+		{
+			"level": "Info",
+			"reason": "Informational",
+			"site": "https://nginx:8443",
+			"key": "insight.endpoint.method.GET",
+			"description": "Percentage of endpoints with method GET",
+			"statistic": "49"
+		},
+		{
+			"level": "Info",
+			"reason": "Informational",
+			"site": "https://nginx:8443",
+			"key": "insight.endpoint.method.PATCH",
+			"description": "Percentage of endpoints with method PATCH",
+			"statistic": "12"
+		},
+		{
+			"level": "Info",
+			"reason": "Informational",
+			"site": "https://nginx:8443",
+			"key": "insight.endpoint.method.POST",
+			"description": "Percentage of endpoints with method POST",
+			"statistic": "31"
+		},
+		{
+			"level": "Info",
+			"reason": "Informational",
+			"site": "https://nginx:8443",
+			"key": "insight.endpoint.method.PUT",
+			"description": "Percentage of endpoints with method PUT",
+			"statistic": "1"
+		},
+		{
+			"level": "Info",
+			"reason": "Informational",
+			"site": "https://nginx:8443",
+			"key": "insight.endpoint.total",
+			"description": "Count of total endpoints",
+			"statistic": "157"
+		}
+	],
+	"site":[ 
+		{
+			"@name": "https://nginx:8443",
+			"@host": "nginx",
+			"@port": "8443",
+			"@ssl": "true",
+			"alerts": [ 
+				{
+					"pluginid": "40045",
+					"alertRef": "40045",
+					"alert": "Spring4Shell",
+					"name": "Spring4Shell",
+					"riskcode": "3",
+					"confidence": "2",
+					"riskdesc": "High (Medium)",
+					"desc": "<p>The application appears to be vulnerable to CVE-2022-22965 (otherwise known as Spring4Shell) - remote code execution (RCE) via data binding.</p>",
+					"instances":[ 
+						{
+							"id": "175",
+							"uri": "https://nginx:8443/api/v1/auth/login?class.module.classLoader.DefaultAssertionStatus=nonsense",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/auth\/login (class.module.classLoader.DefaultAssertio...)",
+							"method": "GET",
+							"param": "",
+							"attack": "class.module.classLoader.DefaultAssertionStatus=nonsense",
+							"evidence": "HTTP/1.1 400 Bad Request",
+							"otherinfo": ""
+						},
+						{
+							"id": "173",
+							"uri": "https://nginx:8443/api/v1/auth/login/mfa/recovery/?class.module.classLoader.DefaultAssertionStatus=nonsense",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/auth\/login\/mfa\/recovery\/ (class.module.classLoader.DefaultAssertio...)",
+							"method": "GET",
+							"param": "",
+							"attack": "class.module.classLoader.DefaultAssertionStatus=nonsense",
+							"evidence": "HTTP/1.1 400 Bad Request",
+							"otherinfo": ""
+						},
+						{
+							"id": "174",
+							"uri": "https://nginx:8443/api/v1/auth/login/mfa/totp/?class.module.classLoader.DefaultAssertionStatus=nonsense",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/auth\/login\/mfa\/totp\/ (class.module.classLoader.DefaultAssertio...)",
+							"method": "GET",
+							"param": "",
+							"attack": "class.module.classLoader.DefaultAssertionStatus=nonsense",
+							"evidence": "HTTP/1.1 400 Bad Request",
+							"otherinfo": ""
+						},
+						{
+							"id": "171",
+							"uri": "https://nginx:8443/api/v1/auth/login/mfa/webauthn/verify/?class.module.classLoader.DefaultAssertionStatus=nonsense",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/auth\/login\/mfa\/webauthn\/verify\/ (class.module.classLoader.DefaultAssertio...)",
+							"method": "GET",
+							"param": "",
+							"attack": "class.module.classLoader.DefaultAssertionStatus=nonsense",
+							"evidence": "HTTP/1.1 400 Bad Request",
+							"otherinfo": ""
+						},
+						{
+							"id": "172",
+							"uri": "https://nginx:8443/api/v1/auth/me/profile/?class.module.classLoader.DefaultAssertionStatus=nonsense",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/auth\/me\/profile\/ (class.module.classLoader.DefaultAssertio...)",
+							"method": "GET",
+							"param": "",
+							"attack": "class.module.classLoader.DefaultAssertionStatus=nonsense",
+							"evidence": "HTTP/1.1 400 Bad Request",
+							"otherinfo": ""
+						}
+					],
+					"count": "5",
+					"systemic": false,
+					"solution": "<p>Upgrade Spring Framework to versions 5.3.18, 5.2.20, or newer.</p>",
+					"otherinfo": "",
+					"reference": "<p>https://nvd.nist.gov/vuln/detail/cve-2022-22965</p><p>https://www.rapid7.com/blog/post/2022/03/30/spring4shell-zero-day-vulnerability-in-spring-framework/</p><p>https://spring.io/blog/2022/03/31/spring-framework-rce-early-announcement/#vulnerability</p><p>https://spring.io/security/cve-2022-22965/</p>",
+					"cweid": "78",
+					"wascid": "20",
+					"sourceid": "329"
+				},
+				{
+					"pluginid": "10038",
+					"alertRef": "10038-1",
+					"alert": "Content Security Policy (CSP) Header Not Set",
+					"name": "Content Security Policy (CSP) Header Not Set",
+					"riskcode": "2",
+					"confidence": "3",
+					"riskdesc": "Medium (High)",
+					"desc": "<p>Content Security Policy (CSP) is an added layer of security that helps to detect and mitigate certain types of attacks, including Cross Site Scripting (XSS) and data injection attacks. These attacks are used for everything from data theft to site defacement or distribution of malware. CSP provides a set of standard HTTP headers that allow website owners to declare approved sources of content that browsers should be allowed to load on that page \u2014 covered types are JavaScript, CSS, HTML frames, fonts, images and embeddable objects such as Java applets, ActiveX, audio and video files.</p>",
+					"instances":[ 
+						{
+							"id": "118",
+							"uri": "https://nginx:8443/api/v1/auth/me/profile/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/auth\/me\/profile\/",
+							"method": "PATCH",
+							"param": "",
+							"attack": "",
+							"evidence": "",
+							"otherinfo": ""
+						}
+					],
+					"count": "1",
+					"systemic": false,
+					"solution": "<p>Ensure that your web server, application server, load balancer, etc. is configured to set the Content-Security-Policy header.</p>",
+					"otherinfo": "",
+					"reference": "<p>https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP</p><p>https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html</p><p>https://www.w3.org/TR/CSP/</p><p>https://w3c.github.io/webappsec-csp/</p><p>https://web.dev/articles/csp</p><p>https://caniuse.com/#feat=contentsecuritypolicy</p><p>https://content-security-policy.com/</p>",
+					"cweid": "693",
+					"wascid": "15",
+					"sourceid": "159"
+				},
+				{
+					"pluginid": "10015",
+					"alertRef": "10015",
+					"alert": "Re-examine Cache-control Directives",
+					"name": "Re-examine Cache-control Directives",
+					"riskcode": "0",
+					"confidence": "1",
+					"riskdesc": "Informational (Low)",
+					"desc": "<p>The cache-control header has not been set properly or is missing, allowing the browser and proxies to cache content. For static assets like css, js, or image files this might be intended, however, the resources should be reviewed to ensure that no sensitive content will be cached.</p>",
+					"instances":[ 
+						{
+							"id": "18",
+							"uri": "https://nginx:8443/api/v1/academics/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/enrolments/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/enrolments\/",
+							"method": "GET",
+							"param": "cache-control",
+							"attack": "",
+							"evidence": "no-store",
+							"otherinfo": ""
+						},
+						{
+							"id": "36",
+							"uri": "https://nginx:8443/api/v1/academics/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/instructors/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/instructors\/",
+							"method": "GET",
+							"param": "cache-control",
+							"attack": "",
+							"evidence": "no-store",
+							"otherinfo": ""
+						},
+						{
+							"id": "116",
+							"uri": "https://nginx:8443/api/v1/auth/me/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/auth\/me\/",
+							"method": "GET",
+							"param": "cache-control",
+							"attack": "",
+							"evidence": "no-store",
+							"otherinfo": ""
+						},
+						{
+							"id": "114",
+							"uri": "https://nginx:8443/api/v1/auth/me/profile/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/auth\/me\/profile\/",
+							"method": "GET",
+							"param": "cache-control",
+							"attack": "",
+							"evidence": "no-store",
+							"otherinfo": ""
+						},
+						{
+							"id": "121",
+							"uri": "https://nginx:8443/api/v1/csrf/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/csrf\/",
+							"method": "GET",
+							"param": "cache-control",
+							"attack": "",
+							"evidence": "no-store",
+							"otherinfo": ""
+						}
+					],
+					"count": "5",
+					"systemic": true,
+					"solution": "<p>For secure content, ensure the cache-control HTTP header is set with \"no-cache, no-store, must-revalidate\". If an asset should be cached consider setting the directives \"public, max-age, immutable\".</p>",
+					"otherinfo": "",
+					"reference": "<p>https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#web-content-caching</p><p>https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control</p><p>https://grayduck.mn/2021/09/13/cache-control-recommendations/</p>",
+					"cweid": "525",
+					"wascid": "13",
+					"sourceid": "28"
+				},
+				{
+					"pluginid": "10112",
+					"alertRef": "10112",
+					"alert": "Session Management Response Identified",
+					"name": "Session Management Response Identified",
+					"riskcode": "0",
+					"confidence": "2",
+					"riskdesc": "Informational (Medium)",
+					"desc": "<p>The given response has been identified as containing a session management token. The 'Other Info' field contains a set of header tokens that can be used in the Header Based Session Management Method. If the request is in a context which has a Session Management Method set to \"Auto-Detect\" then this rule will change the session management to use the tokens identified.</p>",
+					"instances":[ 
+						{
+							"id": "22",
+							"uri": "https://nginx:8443/api/v1/academics/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/instructors/8590afd9-fd8e-461a-912a-e439757b3e68/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/instructors\/8590afd9-fd8e-461a-912a-e439757b3e68\/",
+							"method": "DELETE",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "52",
+							"uri": "https://nginx:8443/api/v1/assessment/assignments/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/assignments\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "DELETE",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "75",
+							"uri": "https://nginx:8443/api/v1/assessment/questions/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/questions\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "DELETE",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "101",
+							"uri": "https://nginx:8443/api/v1/delivery/announcements/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/announcements\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "DELETE",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "105",
+							"uri": "https://nginx:8443/api/v1/delivery/announcements/public/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/announcements\/public\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "DELETE",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "107",
+							"uri": "https://nginx:8443/api/v1/delivery/forum/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/forum\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "DELETE",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "108",
+							"uri": "https://nginx:8443/api/v1/delivery/items/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/items\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "DELETE",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "117",
+							"uri": "https://nginx:8443/api/v1/delivery/modules/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/modules\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "DELETE",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "13",
+							"uri": "https://nginx:8443/api/v1/academics/courses/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/courses\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "4",
+							"uri": "https://nginx:8443/api/v1/academics/courses/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/courses\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "14",
+							"uri": "https://nginx:8443/api/v1/academics/departments/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/departments\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "9",
+							"uri": "https://nginx:8443/api/v1/academics/departments/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/departments\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "6",
+							"uri": "https://nginx:8443/api/v1/academics/faculties/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/faculties\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "12",
+							"uri": "https://nginx:8443/api/v1/academics/faculties/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/faculties\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "7",
+							"uri": "https://nginx:8443/api/v1/academics/my/enrolments/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/my\/enrolments\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "15",
+							"uri": "https://nginx:8443/api/v1/academics/offerings/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/offerings\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "24",
+							"uri": "https://nginx:8443/api/v1/academics/offerings/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/offerings\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "16",
+							"uri": "https://nginx:8443/api/v1/academics/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/enrolments/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/enrolments\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "20",
+							"uri": "https://nginx:8443/api/v1/academics/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/instructors/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/instructors\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "26",
+							"uri": "https://nginx:8443/api/v1/academics/programmes/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/programmes\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "30",
+							"uri": "https://nginx:8443/api/v1/academics/programmes/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/programmes\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "29",
+							"uri": "https://nginx:8443/api/v1/academics/public/catalogue/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/public\/catalogue\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "28",
+							"uri": "https://nginx:8443/api/v1/academics/terms/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/terms\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "31",
+							"uri": "https://nginx:8443/api/v1/academics/terms/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/terms\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "35",
+							"uri": "https://nginx:8443/api/v1/admin/system/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/admin\/system\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "37",
+							"uri": "https://nginx:8443/api/v1/admin/users/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/admin\/users\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "39",
+							"uri": "https://nginx:8443/api/v1/admin/users/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/admin\/users\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "41",
+							"uri": "https://nginx:8443/api/v1/admin/users/ac4e6fc5-e93b-4232-8dc1-71334397db81/profile/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/admin\/users\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/profile\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "43",
+							"uri": "https://nginx:8443/api/v1/admin/users/lookup/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/admin\/users\/lookup\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "51",
+							"uri": "https://nginx:8443/api/v1/assessment/assignments/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/assignments\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "44",
+							"uri": "https://nginx:8443/api/v1/assessment/assignments/ac4e6fc5-e93b-4232-8dc1-71334397db81/files/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/assignments\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/files\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "46",
+							"uri": "https://nginx:8443/api/v1/assessment/assignments/ac4e6fc5-e93b-4232-8dc1-71334397db81/files/mine/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/assignments\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/files\/mine\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "48",
+							"uri": "https://nginx:8443/api/v1/assessment/assignments/ac4e6fc5-e93b-4232-8dc1-71334397db81/submission/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/assignments\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/submission\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "50",
+							"uri": "https://nginx:8443/api/v1/assessment/assignments/ac4e6fc5-e93b-4232-8dc1-71334397db81/submissions/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/assignments\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/submissions\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "55",
+							"uri": "https://nginx:8443/api/v1/assessment/grade-requests/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/grade-requests\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "58",
+							"uri": "https://nginx:8443/api/v1/assessment/grades/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/grades\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "59",
+							"uri": "https://nginx:8443/api/v1/assessment/grades/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/grades\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "62",
+							"uri": "https://nginx:8443/api/v1/assessment/grades/ac4e6fc5-e93b-4232-8dc1-71334397db81/history/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/grades\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/history\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "66",
+							"uri": "https://nginx:8443/api/v1/assessment/my/grades/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/my\/grades\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "67",
+							"uri": "https://nginx:8443/api/v1/assessment/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/assignments/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/assignments\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "69",
+							"uri": "https://nginx:8443/api/v1/assessment/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/grades/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/grades\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "72",
+							"uri": "https://nginx:8443/api/v1/assessment/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/quizzes/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/quizzes\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "73",
+							"uri": "https://nginx:8443/api/v1/assessment/questions/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/questions\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "77",
+							"uri": "https://nginx:8443/api/v1/assessment/quizzes/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/quizzes\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "79",
+							"uri": "https://nginx:8443/api/v1/assessment/quizzes/ac4e6fc5-e93b-4232-8dc1-71334397db81/attempt/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/quizzes\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/attempt\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "82",
+							"uri": "https://nginx:8443/api/v1/assessment/quizzes/ac4e6fc5-e93b-4232-8dc1-71334397db81/attempt/submit/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/quizzes\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/attempt\/submit\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "85",
+							"uri": "https://nginx:8443/api/v1/assessment/quizzes/ac4e6fc5-e93b-4232-8dc1-71334397db81/attempts/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/quizzes\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/attempts\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "86",
+							"uri": "https://nginx:8443/api/v1/assessment/quizzes/ac4e6fc5-e93b-4232-8dc1-71334397db81/questions/?page=10&page_size=10",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/quizzes\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/questions\/ (page,page_size)",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "88",
+							"uri": "https://nginx:8443/api/v1/assessment/submission-files/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/submission-files\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "89",
+							"uri": "https://nginx:8443/api/v1/assessment/submission-files/ac4e6fc5-e93b-4232-8dc1-71334397db81/download/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/submission-files\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/download\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "90",
+							"uri": "https://nginx:8443/api/v1/audit/dashboard/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/audit\/dashboard\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "91",
+							"uri": "https://nginx:8443/api/v1/audit/logs/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/audit\/logs\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "92",
+							"uri": "https://nginx:8443/api/v1/audit/security-events/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/audit\/security-events\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "99",
+							"uri": "https://nginx:8443/api/v1/auth/me/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/auth\/me\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "100",
+							"uri": "https://nginx:8443/api/v1/auth/me/profile/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/auth\/me\/profile\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "103",
+							"uri": "https://nginx:8443/api/v1/csrf/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/csrf\/",
+							"method": "GET",
+							"param": "__Host-sl_csrf",
+							"attack": "",
+							"evidence": "__Host-sl_csrf",
+							"otherinfo": "cookie:__Host-sl_csrf\ncookie:__Host-sl_session"
+						},
+						{
+							"id": "110",
+							"uri": "https://nginx:8443/api/v1/delivery/messages/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/messages\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "112",
+							"uri": "https://nginx:8443/api/v1/delivery/messages/contacts/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/messages\/contacts\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "113",
+							"uri": "https://nginx:8443/api/v1/delivery/modules/ac4e6fc5-e93b-4232-8dc1-71334397db81/items/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/modules\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/items\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "120",
+							"uri": "https://nginx:8443/api/v1/delivery/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/announcements/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/announcements\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "123",
+							"uri": "https://nginx:8443/api/v1/delivery/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/attendance/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/attendance\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "125",
+							"uri": "https://nginx:8443/api/v1/delivery/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/forum/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/forum\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "127",
+							"uri": "https://nginx:8443/api/v1/delivery/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/modules/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/modules\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "129",
+							"uri": "https://nginx:8443/api/v1/delivery/public/announcements/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/public\/announcements\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "166",
+							"uri": "https://nginx:8443/api/v1/health/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/health\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "130",
+							"uri": "https://nginx:8443/api/v1/privacy/consents/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/privacy\/consents\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "135",
+							"uri": "https://nginx:8443/api/v1/privacy/dsr/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/privacy\/dsr\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "139",
+							"uri": "https://nginx:8443/api/v1/privacy/dsr/manage/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/privacy\/dsr\/manage\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "141",
+							"uri": "https://nginx:8443/api/v1/privacy/notice/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/privacy\/notice\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "143",
+							"uri": "https://nginx:8443/api/v1/rbac/access-review/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/rbac\/access-review\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "147",
+							"uri": "https://nginx:8443/api/v1/rbac/grants/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/rbac\/grants\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "152",
+							"uri": "https://nginx:8443/api/v1/rbac/roles/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/rbac\/roles\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "154",
+							"uri": "https://nginx:8443/api/v1/records/certificates/8590afd9-fd8e-461a-912a-e439757b3e68/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/records\/certificates\/8590afd9-fd8e-461a-912a-e439757b3e68\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "155",
+							"uri": "https://nginx:8443/api/v1/records/my/certificates/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/records\/my\/certificates\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "156",
+							"uri": "https://nginx:8443/api/v1/records/my/progress/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/records\/my\/progress\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "158",
+							"uri": "https://nginx:8443/api/v1/records/my/transcript/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/records\/my\/transcript\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "159",
+							"uri": "https://nginx:8443/api/v1/records/my/transcript/csv/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/records\/my\/transcript\/csv\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "160",
+							"uri": "https://nginx:8443/api/v1/records/my/transcript/pdf/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/records\/my\/transcript\/pdf\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "162",
+							"uri": "https://nginx:8443/api/v1/records/reports/progress/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/records\/reports\/progress\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "163",
+							"uri": "https://nginx:8443/api/v1/records/transcripts/8590afd9-fd8e-461a-912a-e439757b3e68/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/records\/transcripts\/8590afd9-fd8e-461a-912a-e439757b3e68\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "164",
+							"uri": "https://nginx:8443/api/v1/records/transcripts/public-keys/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/records\/transcripts\/public-keys\/",
+							"method": "GET",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "5",
+							"uri": "https://nginx:8443/api/v1/academics/courses/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/courses\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/ ()({department,code,title,credits})",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "2",
+							"uri": "https://nginx:8443/api/v1/academics/departments/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/departments\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/ ()({faculty,name})",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "8",
+							"uri": "https://nginx:8443/api/v1/academics/enrolments/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/enrolments\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "11",
+							"uri": "https://nginx:8443/api/v1/academics/faculties/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/faculties\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/ ()({name})",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "23",
+							"uri": "https://nginx:8443/api/v1/academics/offerings/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/offerings\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/ ()({course,term,section,status})",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "27",
+							"uri": "https://nginx:8443/api/v1/academics/programmes/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/programmes\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/ ()({department,name,level,credits})",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "34",
+							"uri": "https://nginx:8443/api/v1/academics/terms/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/terms\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/ ()({name,start_date,end_date})",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "40",
+							"uri": "https://nginx:8443/api/v1/admin/users/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/admin\/users\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "42",
+							"uri": "https://nginx:8443/api/v1/admin/users/ac4e6fc5-e93b-4232-8dc1-71334397db81/profile/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/admin\/users\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/profile\/",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "53",
+							"uri": "https://nginx:8443/api/v1/assessment/assignments/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/assignments\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/ ()({title,instructions,due_at,max_score,rubric:[{criterion,max_points}]})",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "60",
+							"uri": "https://nginx:8443/api/v1/assessment/grades/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/grades\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/ ()({score,rubric_scores:[],reason})",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "76",
+							"uri": "https://nginx:8443/api/v1/assessment/questions/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/questions\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/ ()({type,body,options,answer_key})",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "78",
+							"uri": "https://nginx:8443/api/v1/assessment/quizzes/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/quizzes\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/ ()({title,time_limit})",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "81",
+							"uri": "https://nginx:8443/api/v1/assessment/quizzes/ac4e6fc5-e93b-4232-8dc1-71334397db81/attempt/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/quizzes\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/attempt\/",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "84",
+							"uri": "https://nginx:8443/api/v1/assessment/quizzes/ac4e6fc5-e93b-4232-8dc1-71334397db81/attempt/submit/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/quizzes\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/attempt\/submit\/",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "102",
+							"uri": "https://nginx:8443/api/v1/delivery/announcements/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/announcements\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "106",
+							"uri": "https://nginx:8443/api/v1/delivery/announcements/public/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/announcements\/public\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "109",
+							"uri": "https://nginx:8443/api/v1/delivery/items/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/items\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "119",
+							"uri": "https://nginx:8443/api/v1/delivery/modules/ac4e6fc5-e93b-4232-8dc1-71334397db81/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/modules\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/",
+							"method": "PATCH",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "1",
+							"uri": "https://nginx:8443/api/v1/academics/courses/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/courses\/ ()({department,code,title,credits})",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "3",
+							"uri": "https://nginx:8443/api/v1/academics/departments/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/departments\/ ()({faculty,name})",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "10",
+							"uri": "https://nginx:8443/api/v1/academics/faculties/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/faculties\/ ()({name})",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "0",
+							"uri": "https://nginx:8443/api/v1/academics/offerings/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/offerings\/ ()({course,term,section,status})",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "19",
+							"uri": "https://nginx:8443/api/v1/academics/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/enrolments/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/enrolments\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "21",
+							"uri": "https://nginx:8443/api/v1/academics/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/instructors/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/instructors\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "25",
+							"uri": "https://nginx:8443/api/v1/academics/programmes/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/programmes\/ ()({department,name,level,credits})",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "32",
+							"uri": "https://nginx:8443/api/v1/academics/terms/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/terms\/ ()({name,start_date,end_date})",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "33",
+							"uri": "https://nginx:8443/api/v1/academics/terms/ac4e6fc5-e93b-4232-8dc1-71334397db81/make-current/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/academics\/terms\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/make-current\/ ()({name,start_date,end_date})",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "38",
+							"uri": "https://nginx:8443/api/v1/admin/users/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/admin\/users\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "45",
+							"uri": "https://nginx:8443/api/v1/assessment/assignments/ac4e6fc5-e93b-4232-8dc1-71334397db81/files/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/assignments\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/files\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "47",
+							"uri": "https://nginx:8443/api/v1/assessment/assignments/ac4e6fc5-e93b-4232-8dc1-71334397db81/similarity/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/assignments\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/similarity\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "54",
+							"uri": "https://nginx:8443/api/v1/assessment/attempts/ac4e6fc5-e93b-4232-8dc1-71334397db81/mark/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/attempts\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/mark\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "57",
+							"uri": "https://nginx:8443/api/v1/assessment/grade-requests/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/grade-requests\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "56",
+							"uri": "https://nginx:8443/api/v1/assessment/grade-requests/ac4e6fc5-e93b-4232-8dc1-71334397db81/decide/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/grade-requests\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/decide\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "61",
+							"uri": "https://nginx:8443/api/v1/assessment/grades/ac4e6fc5-e93b-4232-8dc1-71334397db81/approve/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/grades\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/approve\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "63",
+							"uri": "https://nginx:8443/api/v1/assessment/grades/ac4e6fc5-e93b-4232-8dc1-71334397db81/publish/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/grades\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/publish\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "64",
+							"uri": "https://nginx:8443/api/v1/assessment/grades/ac4e6fc5-e93b-4232-8dc1-71334397db81/return/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/grades\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/return\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "65",
+							"uri": "https://nginx:8443/api/v1/assessment/grades/ac4e6fc5-e93b-4232-8dc1-71334397db81/submit/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/grades\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/submit\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "68",
+							"uri": "https://nginx:8443/api/v1/assessment/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/assignments/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/assignments\/ ()({title,instructions,due_at,max_score,rubric:[{criterion,max_points}]})",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "70",
+							"uri": "https://nginx:8443/api/v1/assessment/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/grades/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/grades\/ ()({id,grade_id,kind,student_name,course_code,assessment_type,current_score,requested_by,requested_by_name,reason,proposed_score,status,decided_by,decided_at,decision_note,created_at})",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "71",
+							"uri": "https://nginx:8443/api/v1/assessment/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/grades/bulk/action/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/grades\/bulk\/action\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "74",
+							"uri": "https://nginx:8443/api/v1/assessment/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/quizzes/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/quizzes\/ ()({title,time_limit})",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "80",
+							"uri": "https://nginx:8443/api/v1/assessment/quizzes/ac4e6fc5-e93b-4232-8dc1-71334397db81/attempt/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/quizzes\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/attempt\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "83",
+							"uri": "https://nginx:8443/api/v1/assessment/quizzes/ac4e6fc5-e93b-4232-8dc1-71334397db81/attempt/submit/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/quizzes\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/attempt\/submit\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "87",
+							"uri": "https://nginx:8443/api/v1/assessment/quizzes/ac4e6fc5-e93b-4232-8dc1-71334397db81/questions/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/quizzes\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/questions\/ ()({type,body,options,answer_key})",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "93",
+							"uri": "https://nginx:8443/api/v1/audit/verify/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/audit\/verify\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "94",
+							"uri": "https://nginx:8443/api/v1/auth/login/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/auth\/login\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "95",
+							"uri": "https://nginx:8443/api/v1/auth/login/mfa/recovery/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/auth\/login\/mfa\/recovery\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "96",
+							"uri": "https://nginx:8443/api/v1/auth/login/mfa/totp/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/auth\/login\/mfa\/totp\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "97",
+							"uri": "https://nginx:8443/api/v1/auth/login/mfa/webauthn/options/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/auth\/login\/mfa\/webauthn\/options\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "98",
+							"uri": "https://nginx:8443/api/v1/auth/login/mfa/webauthn/verify/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/auth\/login\/mfa\/webauthn\/verify\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "104",
+							"uri": "https://nginx:8443/api/v1/delivery/announcements/public/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/announcements\/public\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "111",
+							"uri": "https://nginx:8443/api/v1/delivery/messages/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/messages\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "115",
+							"uri": "https://nginx:8443/api/v1/delivery/modules/ac4e6fc5-e93b-4232-8dc1-71334397db81/items/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/modules\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/items\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "122",
+							"uri": "https://nginx:8443/api/v1/delivery/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/announcements/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/announcements\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "124",
+							"uri": "https://nginx:8443/api/v1/delivery/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/attendance/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/attendance\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "126",
+							"uri": "https://nginx:8443/api/v1/delivery/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/forum/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/forum\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "128",
+							"uri": "https://nginx:8443/api/v1/delivery/offerings/f00c2ec6-403a-434f-b933-d20be7980f98/modules/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/delivery\/offerings\/f00c2ec6-403a-434f-b933-d20be7980f98\/modules\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "131",
+							"uri": "https://nginx:8443/api/v1/privacy/consents/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/privacy\/consents\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "133",
+							"uri": "https://nginx:8443/api/v1/privacy/consents/purpose/withdraw/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/privacy\/consents\/purpose\/withdraw\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "136",
+							"uri": "https://nginx:8443/api/v1/privacy/dsr/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/privacy\/dsr\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "138",
+							"uri": "https://nginx:8443/api/v1/privacy/dsr/ac4e6fc5-e93b-4232-8dc1-71334397db81/process/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/privacy\/dsr\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/process\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "140",
+							"uri": "https://nginx:8443/api/v1/privacy/export/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/privacy\/export\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "144",
+							"uri": "https://nginx:8443/api/v1/rbac/access-review/ac4e6fc5-e93b-4232-8dc1-71334397db81/confirm/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/rbac\/access-review\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/confirm\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "145",
+							"uri": "https://nginx:8443/api/v1/rbac/access-review/ac4e6fc5-e93b-4232-8dc1-71334397db81/revoke/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/rbac\/access-review\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/revoke\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "149",
+							"uri": "https://nginx:8443/api/v1/rbac/grants/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/rbac\/grants\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "151",
+							"uri": "https://nginx:8443/api/v1/rbac/grants/ac4e6fc5-e93b-4232-8dc1-71334397db81/revoke/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/rbac\/grants\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/revoke\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "161",
+							"uri": "https://nginx:8443/api/v1/records/reports/export/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/records\/reports\/export\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "165",
+							"uri": "https://nginx:8443/api/v1/records/transcripts/verify/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/records\/transcripts\/verify\/",
+							"method": "POST",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "49",
+							"uri": "https://nginx:8443/api/v1/assessment/assignments/ac4e6fc5-e93b-4232-8dc1-71334397db81/submission/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/assessment\/assignments\/ac4e6fc5-e93b-4232-8dc1-71334397db81\/submission\/",
+							"method": "PUT",
+							"param": "__Host-sl_session",
+							"attack": "",
+							"evidence": "__Host-sl_session",
+							"otherinfo": "cookie:__Host-sl_session"
+						},
+						{
+							"id": "17",
+							"uri": "https://nginx:8443/api/v1/csrf/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/csrf\/",
+							"method": "GET",
+							"param": "__Host-sl_csrf",
+							"attack": "",
+							"evidence": "__Host-sl_csrf",
+							"otherinfo": "cookie:__Host-sl_csrf"
+						}
+					],
+					"count": "152",
+					"systemic": false,
+					"solution": "<p>This is an informational alert rather than a vulnerability and so there is nothing to fix.</p>",
+					"otherinfo": "<p>cookie:__Host-sl_session</p>",
+					"reference": "<p>https://www.zaproxy.org/docs/desktop/addons/authentication-helper/session-mgmt-id/</p>",
+					"cweid": "-1",
+					"wascid": "-1",
+					"sourceid": "33"
+				},
+				{
+					"pluginid": "10104",
+					"alertRef": "10104",
+					"alert": "User Agent Fuzzer",
+					"name": "User Agent Fuzzer",
+					"riskcode": "0",
+					"confidence": "2",
+					"riskdesc": "Informational (Medium)",
+					"desc": "<p>Check for differences in response based on fuzzed User Agent (eg. mobile sites, access as a Search Engine Crawler). Compares the response statuscode and the hashcode of the response body with the original response.</p>",
+					"instances":[ 
+						{
+							"id": "178",
+							"uri": "https://nginx:8443/api/v1/audit/security-events/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/audit\/security-events\/",
+							"method": "GET",
+							"param": "Header User-Agent",
+							"attack": "Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 6.1)",
+							"evidence": "",
+							"otherinfo": ""
+						},
+						{
+							"id": "176",
+							"uri": "https://nginx:8443/api/v1/records/my/progress/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/records\/my\/progress\/",
+							"method": "GET",
+							"param": "Header User-Agent",
+							"attack": "Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 6.1)",
+							"evidence": "",
+							"otherinfo": ""
+						},
+						{
+							"id": "177",
+							"uri": "https://nginx:8443/api/v1/records/transcripts/8590afd9-fd8e-461a-912a-e439757b3e68/",
+							"nodeName": "https:\/\/nginx:8443\/api\/v1\/records\/transcripts\/8590afd9-fd8e-461a-912a-e439757b3e68\/",
+							"method": "GET",
+							"param": "Header User-Agent",
+							"attack": "Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 6.1)",
+							"evidence": "",
+							"otherinfo": ""
+						}
+					],
+					"count": "3",
+					"systemic": true,
+					"solution": "",
+					"otherinfo": "",
+					"reference": "<p>https://owasp.org/www-project-web-security-testing-guide/</p>",
+					"cweid": "0",
+					"wascid": "0",
+					"sourceid": "332"
+				}
+			]
+		}
+	],
+	"sequences":[
+	]
+
+}

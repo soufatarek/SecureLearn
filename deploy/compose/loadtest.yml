@@ -71,6 +71,13 @@ services:
         read_only: true
         bind: {create_host_path: false}
       - ./deploy/loadtest/rate-limits.loadtest.conf:/etc/nginx/snippets/rate-limits.conf:ro
+      # nginx.conf with `limit_conn perip 50` raised to 5000 (all virtual users share one address); generated from the real
+      # file by the README command so it cannot drift: sed 's/limit_conn perip 50;/limit_conn perip 5000;/' ...
+      - type: bind
+        source: ./deploy/loadtest/nginx.loadtest.conf
+        target: /etc/nginx/nginx.conf
+        read_only: true
+        bind: {create_host_path: false}
   k6:
     profiles: ["loadtest"]
     image: grafana/k6:1.8.0
