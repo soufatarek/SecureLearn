@@ -35,6 +35,7 @@ from .base import (
 )
 
 DEBUG = False
+DEMO_TOOLS_ENABLED = False  # literal on purpose (D39): never read from the environment
 SECRET_KEY = get_secret("DJANGO_SECRET_KEY", required=True)
 
 _required = {

@@ -23,7 +23,16 @@ for f in "$dump" "$globals"; do
   mv "$f.tmp" "$f"
   (cd "$(dirname "$f")" && sha256sum "$(basename "$f")" > "$(basename "$f").sha256")
 done
-replicate "$dump" "$dump.sha256" "$dump.sig" "$globals" "$globals.sha256" "$globals.sig"
+# Coursework files (the `uploads` volume: files/, clean/, quarantine/): a tar stream from the backend container,
+# encrypted with the same AES256 pin, signed and checksummed like the dumps. tmp/ and orphans/ are left out. No size
+# floor here: an empty volume legitimately compresses to almost nothing.
+uploads="$BACKUP_DIR/dumps/uploads-$ts.tar.gpg"
+dc exec -T backend sh -c 'cd /var/lib/securelearn/uploads && tar -cf - --exclude=./tmp --exclude=./orphans .'   | encrypt -o "$uploads.tmp"
+gpg --list-packets -- "$uploads.tmp" >/dev/null 2>&1 || { log "ERROR $uploads is not a valid GPG file"; rm -f "$uploads.tmp"; exit 1; }
+sign_file "$uploads.tmp" "$uploads"
+mv "$uploads.tmp" "$uploads"
+(cd "$(dirname "$uploads")" && sha256sum "$(basename "$uploads")" > "$(basename "$uploads").sha256")
+replicate "$dump" "$dump.sha256" "$dump.sig" "$globals" "$globals.sha256" "$globals.sig"   "$uploads" "$uploads.sha256" "$uploads.sig"
 "$(dirname "$0")/prune.sh"
 ok=1
 record_backup dump ok "$(awk '{print $1}' "$dump.sha256")"

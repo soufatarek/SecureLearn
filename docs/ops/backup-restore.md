@@ -4,11 +4,19 @@ Objectives: RPO 5 minutes (WAL shipping), RTO 4 hours. Retention **35 days**. Ev
 leaves the database host's memory (GPG public-key encryption; the private key is held offline by two named
 custodians, so a compromised server cannot read its own backups).
 
+**Cipher pin (SRS M09-02).** `encrypt()` in `deploy/backup/common.sh` passes `--cipher-algo AES256`,
+so backups are AES-256 whatever the recipient key's preferences say. `restore.sh` re-checks this on the way back: it
+decrypts with `--status-fd 2`, captures the status lines, and refuses (exit 1, before any database is touched) unless
+at least one `[GNUPG:] DECRYPTION_INFO <mdc> 9` line is present and every such line is cipher 9 (9 = AES256; the same
+line shape covers CFB+MDC and AEAD). If gpg itself fails, its non-status messages (missing key, bad file) are printed. A backup made
+with another cipher (for example by an old script) must be re-encrypted from its source, not restored. Evidence:
+`docs/evidence/2026-12-05-backup-aes256.md`.
+
 ## What runs
 
 | Job | Script / unit | Schedule | Produces |
 |---|---|---|---|
-| Nightly logical dump | `deploy/backup/pg-dump-nightly.sh` / `securelearn-backup.timer` | 02:15 daily | `dumps/securelearn-<ts>.dump.gpg` (+ globals, roles), each with `.sha256` and a detached signature `.sig` |
+| Nightly logical dump | `deploy/backup/pg-dump-nightly.sh` / `securelearn-backup.timer` | 02:15 daily | `dumps/securelearn-<ts>.dump.gpg` (+ globals, roles) and `dumps/uploads-<ts>.tar.gpg` (coursework files), each with `.sha256` and a detached signature `.sig` |
 | Weekly base backup | `deploy/backup/base-backup.sh` / `securelearn-basebackup.timer` | Sun 03:30 | `base/base-<ts>.tar.gz.gpg` (PITR starting point) |
 | WAL archiving | postgres `archive_command` -> `wal_archive` volume; `deploy/backup/wal-ship.sh` / `securelearn-wal-ship.timer` | every 5 min (and `archive_timeout=300`) | `wal/<segment>.gz.gpg` |
 | Retention | `deploy/backup/prune.sh` (called by the jobs) | with each job | deletes anything older than 35 days locally and on the offline drive |
@@ -49,7 +57,9 @@ volume grows (shipping stalled), or when `pg_stat_archiver.failed_count` increas
 1. On the restore host (private key available): `deploy/backup/restore.sh /path/securelearn-<ts>.dump.gpg --keep`.
    It first copies the dump and its `.sig` once into a private temp directory (needs free temp space for one
    encrypted dump) and reads only that copy from then on, so the file that is verified is the file that is
-   decrypted. Before decrypting anything it requires `<dump>.gpg.sig` and accepts only one good, current SHA-256+
+   decrypted (an `EXIT` trap deletes that directory, the filtered table-of-contents files and the copy inside the
+   postgres container on every exit, including a refusal or failure; in scratch mode a run that ends before
+   verification also records `backup.restore_test.failed` for the dashboard). Before decrypting anything it requires `<dump>.gpg.sig` and accepts only one good, current SHA-256+
    signature from the primary key whose fingerprint equals `BACKUP_SIGNER_FPR`, carrying the notation
    `backup-file@securelearn=<dump file name>` (so an older dump renamed to look newer is refused). A missing
    signature, tampered file, extra signatures, a signature by any other key (even one in the keyring), or a
@@ -72,6 +82,37 @@ volume grows (shipping stalled), or when `pg_stat_archiver.failed_count` increas
    `docker compose exec postgres sh -c 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)" psql -U postgres -c "DROP DATABASE securelearn_restore_test"'`.
 3. Record the date, backup file, operator, duration and result in the restore-test log. A failed test is an
    incident (severity Medium) until a successful test is recorded.
+
+## What the dump contains (and does not)
+
+The logical dump covers every table, including the tables added by the SRS work: `submission_files` (metadata and scan
+status only), `mfa_recovery_codes` (Argon2id hashes, never the codes), `refresh_tokens` and `sessions` (token hashes
+only), `issued_transcripts` (signed payloads, hashes and signatures) and `grades.version`. It does **not** contain:
+
+* **The coursework files are a separate archive.** They live in the `uploads` Docker volume
+  (`/var/lib/securelearn/uploads`); the nightly job writes them to `dumps/uploads-<ts>.tar.gpg` (files/, clean/,
+  quarantine/; tmp/ and orphans/ excluded), encrypted with the same AES256 pin, signed, checksummed, replicated and
+  pruned like the dumps. Restore the database dump and the archive from the same night, or `submission_files` rows and
+  stored bytes disagree (a missing file makes its download fail closed).
+* **The ClamAV signature volume** (`clamav_db`): freshclam re-downloads it.
+* **The signing keys** (`jwt_signing_key`, `transcript_signing_key`) and field-encryption keys: they live in Vault. Lose
+  `transcript_signing_key` and old PDFs still verify only if its public key was kept in
+  `transcript_previous_public_keys`; keep every retired public key (`docs/ops/key-rotation.md`).
+
+### Restoring the uploads archive
+
+On the restore host, after the database restore, with the backend running:
+
+```sh
+f=uploads-<ts>.tar.gpg
+gpg --batch --verify "$f.sig" "$f"            # signature by BACKUP_SIGNER_FPR (same trust rules as the dump)
+gpg --batch --status-fd 2 --decrypt "$f" 2>st.txt | docker compose exec -T backend tar -xf - -C /var/lib/securelearn/uploads
+grep '^\[GNUPG:\] DECRYPTION_INFO' st.txt     # the cipher (third field) of every line must be 9 (AES256); otherwise discard the result
+docker compose exec backend python manage.py rescan_pending_uploads   # re-queues PENDING rows; CLEAN files stay in clean/
+```
+
+Extract into an empty volume (a fresh `uploads` volume after a host loss). The files keep their UUID names, so nothing
+else has to be mapped. Test this once per term with the database restore test, then delete the extracted copy.
 
 ## Full restore (data loss, host loss, corruption)
 

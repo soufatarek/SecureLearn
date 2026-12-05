@@ -45,6 +45,12 @@ git clone <repo> /opt/securelearn && cd /opt/securelearn
 sh deploy/scripts/init-secrets.sh          # LOCAL/TEST ONLY: random secrets, dev CA, Turnstile TEST secret
 ```
 
+`init-secrets.sh` creates every file the Compose `secrets:` block names, including `jwt_signing_key` and
+`transcript_signing_key` (two different Ed25519 keys; `prod.py` refuses a transcript key equal to the JWT key) and the
+empty `jwt_previous_public_keys` / `transcript_previous_public_keys` rotation bundles. Only the backend mounts the
+transcript signing key; `worker` and `migrate` mount the JWT key but not the transcript key (they set
+`REQUIRE_TRANSCRIPT_SIGNING_KEY=false`).
+
 Production secrets come from Vault Agent instead (`docs/ops/vault.md`); do not use the generated
 `secrets/` directory in production.
 
@@ -82,8 +88,9 @@ command line in `docker-compose.yml`:
 
 * `pgaudit.log = ddl, role`: every DDL statement and privilege/role change.
 * `pgaudit.role = pgaudit_auditor` (object auditing): `deploy/postgres/pgaudit-grants.sql` grants that role
-  on the sensitive tables (`user_profiles, mfa_factors, sessions, password_resets, questions, grades,
-  grade_history, audit_logs, data_subject_requests, submissions, quiz_attempts, messages, user_roles`), so
+  on the sensitive tables (`user_profiles, mfa_factors, sessions, refresh_tokens, password_resets, questions, grades,
+  grade_history, audit_logs, data_subject_requests, submissions, submission_files, quiz_attempts, messages,
+  user_roles, mfa_recovery_codes, issued_transcripts`), so
   **reads and writes of those tables are logged**. The one-shot service `pgaudit-grants` re-applies it after each
   migration run (idempotent; tables that do not exist yet are skipped).
 * `pgaudit.log_parameter = off`: bound values (personal data) are never written to the log.
@@ -143,6 +150,29 @@ including the query string.
 
 Production overlay sets `PROXY_SSL_VERIFY=on`; mount the Origin CA and set
 `PROXY_SSL_CA_CERT_FILE`.
+
+### Demo deployment status
+
+The live site (securelearn.online) is a coursework demo, not a production service: every user on it has an e-mail ending
+`@demo.securelearn.invalid` and no real person's data is held. That is exactly what lets the demo tools run there. The
+guard (`apps/core/demo_guard.py`) refuses the moment a user with any other e-mail exists, so the first real registration
+switches the demo tooling off permanently, and `config.settings.demo` also refuses any public `ALLOWED_HOSTS` or
+`CSRF_TRUSTED_ORIGINS`. Any `SERVICE:demo-seed` audit row after the recorded seeding date is a Critical SIEM event
+(`docs/ops/logging-siem.md`). The live stack's `.env` carries the public hostname, so seeding it needs the local values
+pinned explicitly; do not do that on a deployment that real users will use.
+
+### Load test and demo tooling (local only)
+
+`deploy/compose/loadtest.yml` is a separate Compose project (`securelearn-loadtest`: own containers, networks with
+their own subnets 172.31.240 to 246, volumes, image tags and host port 127.0.0.1:9443) that runs on the same host
+beside the live stack without touching it. Its secrets come only from `./secrets-loadtest`
+(`sh deploy/scripts/init-secrets.sh secrets-loadtest`; git- and docker-ignored), never the live `./secrets`, and the
+profiled services (waf, cloudflared, mailpit, vault-agent, loki, promtail, test) are disabled in it, so no `--profile` flag
+can attach it to the live tunnel. It runs under `config.settings.demo` with higher nginx and DRF rate limits
+and adds the `k6` service (profile `loadtest`). `config.settings.demo` is production settings plus demo tooling and refuses to
+load unless `FRONTEND_ORIGIN` is `localhost` or `127.0.0.1`; `seed_demo`, `seed_loadtest` and `mint_loadtest_sessions`
+check the same. Never combine this overlay with `deploy/compose/prod.yml` or point it at the live site; never run `down -v` without `-p securelearn-loadtest`.
+Procedure: `loadtest/README.md`.
 
 ### Cloudflare Tunnel (profile `edge`)
 

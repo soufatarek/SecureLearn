@@ -97,7 +97,9 @@ class VerifyTranscriptView(APIView):
     """PUBLIC (AllowAny, reviewed exception, R-PERM): anyone holding a transcript PDF can check it. CSRF is
     still enforced by the default authentication class. The id is an unguessable UUIDv4 and the caller must
     also know the SHA-256, so a valid answer discloses only the name, date and credits the PDF already shows.
-    Always 200: an unknown id, a wrong hash, a revoked or a tampered record all answer ``valid: false``."""
+    Always 200: an unknown id, a wrong hash, a revoked or a tampered record all answer ``{"valid": false}``.
+    A valid record answers ``valid: true`` plus the signed content: issuer, issue date, student id and name,
+    pass mark, the signed ``rows`` (term, course, score ...), ``credits_passed`` and the signing ``kid``."""
 
     permission_classes = [AllowAny]
     throttle_classes = verify_throttle_classes()  # per network prefix, 30/hour

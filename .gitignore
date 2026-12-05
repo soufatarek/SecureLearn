@@ -1,5 +1,6 @@
 # secrets and local env
 secrets/
+secrets-loadtest/
 .env
 *.pem
 *.key
@@ -29,3 +30,6 @@ AGENTS.md
 .codex/
 .mcp.json
 .claude-mem/
+
+# load-test credentials for synthetic accounts (mint_loadtest_sessions output)
+loadtest/out/

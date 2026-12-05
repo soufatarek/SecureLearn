@@ -49,3 +49,18 @@ Removing a public key from `transcript_previous_public_keys` makes every transcr
 *current* key: rotate as above but do NOT add the old public key to the bundle. Students re-download a new signed
 PDF. A single transcript is revoked by setting `issued_transcripts.revoked_at` (the only permitted change to that
 table; erasure does this automatically).
+
+# Access-token (JWT) signing key rotation (D32)
+
+The access token is an EdDSA JWT signed with `secrets/jwt_signing_key` (Vault: `secret/securelearn/jwt`, field
+`signing_key`); the `kid` header is the RFC 7638 thumbprint of the public key. Access tokens live at most 15 minutes
+(`JWT_ACCESS_TTL_SECONDS`, capped at 900 by `prod.py`) and are useless without the matching server-side session.
+
+1. Append the current PUBLIC key (`openssl pkey -in secrets/jwt_signing_key -pubout`) to
+   `secrets/jwt_previous_public_keys` (Vault: field `previous_public_keys`).
+2. Generate the new key (`openssl genpkey -algorithm ed25519 -out secrets/jwt_signing_key`) and restart `backend`,
+   `worker` and `migrate`. Tokens signed by the old key keep verifying until they expire; new tokens use the new key.
+3. After 15 minutes remove the old public key from the bundle. **Compromised key:** do not add it to the bundle: every
+   outstanding token is refused at once (users are refreshed or sign in again; refresh tokens are server-side rows,
+   so they do not depend on this key). If sessions themselves may be stolen, also revoke them (`recover_account` or
+   rotate `DJANGO_SECRET_KEY`, which logs everyone out and re-keys device binding).

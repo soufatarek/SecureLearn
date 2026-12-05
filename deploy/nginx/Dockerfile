@@ -24,7 +24,7 @@ RUN apk del --no-cache nginx-module-geoip nginx-module-image-filter nginx-module
  && rm -rf /etc/nginx/http.d
 COPY deploy/nginx/nginx.conf /etc/nginx/nginx.conf
 COPY deploy/nginx/templates/ /etc/nginx/templates/
-COPY deploy/nginx/security-headers.conf deploy/nginx/spa-csp.conf deploy/nginx/proxy-api.conf /etc/nginx/snippets/
+COPY deploy/nginx/security-headers.conf deploy/nginx/spa-csp.conf deploy/nginx/proxy-api.conf deploy/nginx/rate-limits.conf /etc/nginx/snippets/
 COPY --from=spa /src/dist /usr/share/nginx/html
 COPY deploy/nginx/security.txt /usr/share/nginx/html/.well-known/security.txt
 EXPOSE 8080 8443

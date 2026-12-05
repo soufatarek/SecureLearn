@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from .base import *  # noqa: F401,F403
 
 DEBUG = False
+DEMO_TOOLS_ENABLED = True  # D39
 SECRET_KEY = "test-only-secret-key-not-for-production-0123456789abcdef"  # nosec - test settings only
 PASSWORD_HASHERS = ["apps.core.testing.FastArgon2PasswordHasher"]
 HIBP_ENABLED = False

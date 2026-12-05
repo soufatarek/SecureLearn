@@ -1,14 +1,18 @@
 #!/bin/sh
 # Local/dev CA + PostgreSQL server certificate for sslmode=verify-full.
-#   sh deploy/scripts/gen-pg-certs.sh            # idempotent
-# Output (git-ignored): secrets/tls/pg/{ca.crt, ca.key, server.crt, server.key}
+#   sh deploy/scripts/gen-pg-certs.sh [DIR]      # idempotent; DIR defaults to "secrets" (init-secrets.sh passes it)
+# Output (git-ignored): DIR/tls/pg/{ca.crt, ca.key, server.crt, server.key}
 # The server cert has SAN DNS:postgres (the compose hostname) and DNS:localhost.
 # Production: use your internal CA (Vault PKI) and keep ca.key offline; only ca.crt is distributed.
 set -eu
 export MSYS_NO_PATHCONV=1   # Git Bash on Windows would otherwise rewrite -subj "/CN=..."
 cd "$(dirname "$0")/../.."
-dir=secrets/tls/pg
-mkdir -p "$dir"; chmod 700 secrets secrets/tls "$dir" 2>/dev/null || true
+S="${1:-secrets}"
+case "$S" in
+  ''|.*|*[!A-Za-z0-9_-]*) echo "gen-pg-certs.sh: directory must be a plain name in the repository root" >&2; exit 2 ;;
+esac
+dir="$S/tls/pg"
+mkdir -p "$dir"; chmod 700 "$S" "$S/tls" "$dir" 2>/dev/null || true
 umask 077
 if [ ! -s "$dir/ca.key" ] || [ ! -s "$dir/ca.crt" ]; then
   openssl req -x509 -newkey rsa:3072 -sha256 -days 1825 -nodes -keyout "$dir/ca.key" -out "$dir/ca.crt" \

@@ -53,8 +53,13 @@ def _hash(ua: str, ip: str | None) -> str:
     return salted_hmac("securelearn.device-binding.v1", f"{ua}|{network_prefix(ip)}", algorithm="sha256").hexdigest()
 
 
+def device_hash_for(ua: str, ip: str | None) -> str:
+    """The binding for a raw User-Agent string and client address (used by the load-test session minter)."""
+    return _hash(ua_family(ua), ip)
+
+
 def device_hash(request) -> str:
-    return _hash(request_ua_family(request), getattr(request, "client_ip", None))
+    return device_hash_for(request.META.get("HTTP_USER_AGENT", ""), getattr(request, "client_ip", None))
 
 
 def ip_family(ip: str | None) -> int | None:

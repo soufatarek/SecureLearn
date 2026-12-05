@@ -77,10 +77,10 @@ export function VerifyTranscriptPage() {
             <p>Pass mark: {result.pass_mark}</p>
             <p>Credits passed: {result.credits_passed}</p>
             <div className="pt-2">
-              <DataTable<VerifiedRow>
+              <DataTable<VerifiedRow & { index: number }>
                 caption="Signed transcript lines"
-                rows={result.rows ?? []}
-                rowKey={(r) => `${r.term}|${r.course_code}|${r.score}`}
+                rows={(result.rows ?? []).map((r, index) => ({ ...r, index }))}
+                rowKey={(r) => `${r.index}|${r.term}|${r.course_code}|${r.score}`}
                 columns={[
                   { header: 'Term', cell: (r) => r.term },
                   { header: 'Code', cell: (r) => r.course_code },

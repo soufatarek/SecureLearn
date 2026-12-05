@@ -18,7 +18,10 @@ record_backup() {
   dc exec -T backend python manage.py record_backup_event --kind "$1" --status "$2" ${3:+--sha256 "$3"} >/dev/null \
     || log "WARNING could not record backup event"
 }
-encrypt() { gpg --batch --yes --trust-model always --encrypt --recipient "$GPG_RECIPIENT" "$@"; }
+# The symmetric cipher is pinned to AES-256 (SRS M09-02) instead of left to the recipient key's preferences.
+# restore.sh refuses any backup whose DECRYPTION_INFO lines do not all report cipher 9 (AES256). (Digest algorithms
+# only matter for signatures; sign_file below pins SHA512 there.)
+encrypt() { gpg --batch --yes --trust-model always --cipher-algo AES256 --encrypt --recipient "$GPG_RECIPIENT" "$@"; }
 # replicate FILE...: copy to the offline drive and the off-site target when configured.
 replicate() {
   if [ -n "${OFFLINE_DIR:-}" ] && mountpoint -q "$OFFLINE_DIR"; then

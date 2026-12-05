@@ -13,6 +13,8 @@ environment. **Vault Agent** renders every secret as a file into that location, 
 | `secret/securelearn/django` | `secret_key` | `django_secret_key` |
 | `secret/securelearn/field-keys` | `keys` = `k1:<b64>,k2:<b64>` | `field_encryption_keys` |
 | `secret/securelearn/turnstile` | `secret_key` | `turnstile_secret_key` |
+| `secret/securelearn/jwt` | `signing_key` (Ed25519 PKCS#8 PEM), optional `previous_public_keys` | `jwt_signing_key`, `jwt_previous_public_keys` |
+| `secret/securelearn/transcript` | `signing_key` (a different Ed25519 key), optional `previous_public_keys` | `transcript_signing_key`, `transcript_previous_public_keys` |
 | `secret/securelearn/cloudflared` | `token` | `cloudflared_token` (add a template alike the others) |
 
 Config: `deploy/vault/agent.hcl`, templates in `deploy/vault/templates/*.ctmpl`, least-privilege policy
@@ -37,6 +39,6 @@ Compose file-secret limitation). Never reuse its values in production.
 
 * Passwords/Django key: write the new value in Vault; the agent re-renders; restart the consumers.
   Database passwords also need `ALTER ROLE ... PASSWORD` (do both in one change window).
-* Field-encryption keys: see `docs/ops/key-rotation.md`.
+* Field-encryption keys, JWT signing key and transcript signing key: see `docs/ops/key-rotation.md`.
 * Turnstile secret: rotate in the Cloudflare dashboard, update Vault, restart backend and worker.
 * Quarterly: review Vault audit device logs and AppRole usage; revoke unused `secret_id`s.

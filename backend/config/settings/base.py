@@ -237,6 +237,10 @@ WEBAUTHN_RP_NAME = "SecureLearn LMS"
 # Public origin of the SPA (WebAuthn origin check, links in emails). No trailing slash.
 FRONTEND_ORIGIN = os.environ.get("FRONTEND_ORIGIN", "https://localhost:8443")
 
+# Demo/test tooling (seed_demo, seed_loadtest, mint_loadtest_sessions) refuses to run unless this is True (D39).
+# True only in dev.py, test.py and demo.py; prod.py hard-codes False (never from the environment).
+DEMO_TOOLS_ENABLED = False
+
 # --- Academic business rules (shared constants) ------------------------------
 GRADE_APPEAL_WINDOW_DAYS = 14
 PASS_MARK = 40
@@ -310,7 +314,7 @@ REST_FRAMEWORK = {
         "refresh": "30/min",  # POST /auth/refresh/ (RefreshRateThrottle)
         "message": "20/min",  # private messages and forum posts (throttle_scope = "message")
         "upload": "20/hour",  # coursework uploads (throttle_scope = "upload")
-        "verify": "30/hour",  # public transcript verification (throttle_scope = "verify"), per client IP
+        "verify": "30/hour",  # public transcript verification (throttle_scope = "verify"), per network prefix
     },
     "DEFAULT_PAGINATION_CLASS": "apps.core.pagination.DefaultPagination",
     "PAGE_SIZE": 25,

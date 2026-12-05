@@ -11,6 +11,7 @@ from .base import JWT_SIGNING_KEY as _BASE_JWT_KEY
 from .base import SECRET_KEY as _BASE_SECRET
 
 DEBUG = True
+DEMO_TOOLS_ENABLED = True  # D39
 SECRET_KEY = _BASE_SECRET or get_random_secret_key()  # ephemeral if unset: sessions reset on restart
 
 SESSION_COOKIE_SECURE = False
