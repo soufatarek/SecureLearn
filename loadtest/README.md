@@ -30,6 +30,14 @@ docker compose -f docker-compose.yml -f deploy/compose/loadtest.yml config | gre
 docker compose -f docker-compose.yml -f deploy/compose/loadtest.yml --profile edge --profile waf --profile mail config --services
 ```
 
+## Internal TLS and gunicorn workers (WP7a)
+
+The overlay runs the same internal transport as production (D42): nginx to gunicorn over mTLS (TLS 1.3), Redis over TLS 1.3. The
+certificates come from `sh deploy/scripts/init-secrets.sh secrets-loadtest` (it calls `gen-internal-certs.sh`; the load-test project
+has its own internal CA under `secrets-loadtest/tls/internal/`). Check the hops with
+`sh deploy/scripts/check-internal-tls.sh securelearn-loadtest`. The overlay also sets `GUNICORN_WORKERS=8` for `backend`
+(`docs/evidence/loadtest/2026-12-05/RESULTS.md`, run 3: median 130.6 ms against 932.8 ms with the default 3).
+
 ## Host sizing
 
 500 users need: 8 GB RAM free on top of the live stack (the load-test project starts no ClamAV), 4 or more CPU cores, SSD
@@ -45,7 +53,8 @@ sh deploy/scripts/init-secrets.sh secrets-loadtest     # once: the load-test pro
 sed 's/limit_conn perip 50;/limit_conn perip 5000;/' deploy/nginx/nginx.conf > deploy/loadtest/nginx.loadtest.conf
 export DEMO_PASSWORD="$(openssl rand -base64 18)"      # synthetic accounts only; not needed again after the run
 LT="docker compose -p securelearn-loadtest -f docker-compose.yml -f deploy/compose/loadtest.yml"
-$LT up -d --build nginx backend worker                  # migrate runs first (own empty database)
+$LT build migrate nginx                                 # backend and worker have no build: they reuse the image `migrate` builds
+$LT up -d nginx backend worker                          # migrate runs first (own empty database)
 # demo data, then the 500 students, then their sessions (the output file holds live credentials of synthetic users)
 $LT run --rm -e DEMO_PASSWORD migrate python manage.py seed_demo --allow-non-debug
 $LT run --rm migrate python manage.py seed_loadtest --students 500

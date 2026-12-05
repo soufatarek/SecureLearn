@@ -14,7 +14,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[3]
 _CLEARED = ("TURNSTILE_SECRET_KEY", "TURNSTILE_SECRET_KEY_FILE", "TURNSTILE_DISABLED",
             "TURNSTILE_EXPECTED_HOSTNAMES", "TURNSTILE_ALLOW_TEST_CONFIG", "VAULT_ADDR", "TRUSTED_PROXY_IPS",
             "WEBAUTHN_RP_ID", "FRONTEND_ORIGIN", "ALLOW_LOCALHOST_ORIGIN", "SUBMISSION_UPLOAD_ROOT",
-            "CLAMAV_HOST")
+            "CLAMAV_HOST", "REDIS_TLS", "REDIS_TLS_CA_FILE", "REDIS_PORT", "DB_SSLMODE", "DB_SSLROOTCERT")
 _HOSTNAMES = {"TURNSTILE_EXPECTED_HOSTNAMES": "lms.example.org"}
 def _ed25519_pem() -> str:
     from cryptography.hazmat.primitives import serialization
@@ -32,6 +32,8 @@ _TEST_SECRETS = ["1x0000000000000000000000000000000AA", "2x000000000000000000000
 
 def _import_prod(tmp_path, code=None, **overrides) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if k not in _CLEARED and not k.startswith("DJANGO_")}
+    ca_file = tmp_path / "internal-ca.pem"  # dummy PEM: prod only checks that the file exists
+    ca_file.write_text("-----BEGIN CERTIFICATE-----\nZHVtbXk=\n-----END CERTIFICATE-----\n")
     env.update({
         "DOCKER_SECRETS_DIR": str(tmp_path),  # empty: no real secrets picked up
         "DJANGO_SECRET_KEY": "x" * 64,
@@ -47,6 +49,10 @@ def _import_prod(tmp_path, code=None, **overrides) -> subprocess.CompletedProces
         "TRANSCRIPT_SIGNING_KEY": _TRANSCRIPT_KEY,
         "SUBMISSION_UPLOAD_ROOT": str(tmp_path / "uploads"),
         "CLAMAV_HOST": "clamav",
+        "REDIS_TLS": "true",
+        "REDIS_TLS_CA_FILE": str(ca_file),
+        "DB_SSLMODE": "verify-full",
+        "DB_SSLROOTCERT": str(ca_file),
         **overrides,
     })
     env = {k: v for k, v in env.items() if v is not None}
@@ -394,3 +400,45 @@ def test_prod_rejects_bad_previous_transcript_public_keys(tmp_path, kind):
     result = _import_prod(tmp_path, TRANSCRIPT_PREVIOUS_PUBLIC_KEYS=bundle, **_BASE)
     assert result.returncode != 0
     assert "TRANSCRIPT_PREVIOUS_PUBLIC_KEYS" in result.stderr
+
+
+# --------------------------------------------------------------------------- internal transport (WP7a, D42)
+_TLS_BASE = dict(TURNSTILE_SECRET_KEY="0x-test-secret", **_HOSTNAMES)
+
+
+@pytest.mark.parametrize("value", [None, "", "false"])
+def test_prod_refuses_redis_without_tls(tmp_path, value):
+    result = _import_prod(tmp_path, REDIS_TLS=value, **_TLS_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "REDIS_TLS must be true" in result.stderr
+
+
+def test_prod_refuses_a_missing_redis_ca_file(tmp_path):
+    result = _import_prod(tmp_path, REDIS_TLS_CA_FILE=str(tmp_path / "nope.pem"), **_TLS_BASE)
+    assert result.returncode != 0 and "REDIS_TLS_CA_FILE must name the internal CA file" in result.stderr
+    result = _import_prod(tmp_path, REDIS_TLS_CA_FILE="", **_TLS_BASE)
+    assert result.returncode != 0 and "REDIS_TLS_CA_FILE" in result.stderr
+
+
+@pytest.mark.parametrize("mode", ["prefer", "require", "verify-ca", "disable"])
+def test_prod_refuses_a_weaker_database_sslmode(tmp_path, mode):
+    result = _import_prod(tmp_path, DB_SSLMODE=mode, **_TLS_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "DB_SSLMODE must be verify-full" in result.stderr
+
+
+def test_prod_refuses_verify_full_without_a_root_cert(tmp_path):
+    result = _import_prod(tmp_path, DB_SSLROOTCERT=None, **_TLS_BASE)
+    assert result.returncode != 0 and "DB_SSLMODE must be verify-full" in result.stderr
+
+
+def test_prod_redis_tls_cache_and_broker_settings(tmp_path):
+    code = ("import ssl, config.settings.prod as p; o = p.CACHES['default']['OPTIONS']; "
+            "print(p.CACHES['default']['LOCATION'].startswith('rediss://'), o['ssl_cert_reqs'], "
+            "o['ssl_check_hostname'] is True, o['ssl_min_version'] == ssl.TLSVersion.TLSv1_3, "
+            "p.CELERY_BROKER_URL.startswith('rediss://'), "
+            "p.CELERY_BROKER_USE_SSL['ssl_cert_reqs'] == ssl.CERT_REQUIRED, "
+            "p.CELERY_BROKER_USE_SSL['ssl_ca_certs'] == o['ssl_ca_certs'])")
+    result = _import_prod(tmp_path, code=code, **_TLS_BASE)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["True", "required", "True", "True", "True", "True", "True"]

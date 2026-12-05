@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import ssl
 from pathlib import Path
 
 from celery.schedules import crontab
@@ -109,16 +110,25 @@ else:
 # --- Cache, sessions, Celery -------------------------------------------------
 REDIS_HOST = os.environ.get("REDIS_HOST")
 REDIS_PASSWORD = get_secret("REDIS_PASSWORD", "")
+# Internal transport (D42): Redis is TLS 1.3 only in production; prod.py refuses REDIS_TLS=false.
+REDIS_TLS = env_bool("REDIS_TLS", False)
+REDIS_TLS_CA_FILE = os.environ.get("REDIS_TLS_CA_FILE", "")
 if REDIS_HOST:
     _auth = f":{REDIS_PASSWORD}@" if REDIS_PASSWORD else ""
-    REDIS_URL = f"redis://{_auth}{REDIS_HOST}:{os.environ.get('REDIS_PORT', '6379')}"
+    _scheme = "rediss" if REDIS_TLS else "redis"
+    REDIS_URL = f"{_scheme}://{_auth}{REDIS_HOST}:{os.environ.get('REDIS_PORT', '6379')}"
+    _redis_tls = {"ssl_cert_reqs": "required", "ssl_ca_certs": REDIS_TLS_CA_FILE,
+                  "ssl_check_hostname": True, "ssl_min_version": ssl.TLSVersion.TLSv1_3} if REDIS_TLS else {}
     CACHES = {
         "default": {
             "BACKEND": "django.core.cache.backends.redis.RedisCache",
             "LOCATION": f"{REDIS_URL}/0",
+            "OPTIONS": dict(_redis_tls),
         }
     }
     CELERY_BROKER_URL = f"{REDIS_URL}/1"
+    if REDIS_TLS:
+        CELERY_BROKER_USE_SSL = {**_redis_tls, "ssl_cert_reqs": ssl.CERT_REQUIRED}
 else:
     REDIS_URL = None
     CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}

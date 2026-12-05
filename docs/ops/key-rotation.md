@@ -68,3 +68,23 @@ The access token is an EdDSA JWT signed with `secrets/jwt_signing_key` (Vault: `
    outstanding token is refused at once (users are refreshed or sign in again; refresh tokens are server-side rows,
    so they do not depend on this key). If sessions themselves may be stolen, also revoke them (`recover_account` or
    rotate `DJANGO_SECRET_KEY`, which logs everyone out and re-keys device binding).
+
+# Internal service certificates (D42)
+
+The internal CA and the leaf certificates (`backend`, `nginx-client`, `redis`, `minio`) live in `secrets/tls/internal/`, made
+by `sh deploy/scripts/gen-internal-certs.sh`. Leaves last 397 days, the CA five years. Run
+`sh deploy/scripts/gen-internal-certs.sh --check` monthly: it fails when a leaf is within 30 days of expiry, does not verify,
+has the wrong key usage or name (only `backend` and `nginx-client` may carry `clientAuth`), and warns when the CA
+expires before a leaf.
+
+1. Bring `ca.key` back from offline storage (the script refuses to issue anything without it and never replaces `ca.crt`).
+2. `sh deploy/scripts/gen-internal-certs.sh --renew <backend|nginx-client|redis|minio>` (add the directory name first for
+   `secrets-loadtest`). The CA is unchanged, so the other certificates keep working.
+3. **A renewed file does nothing until its container is recreated**, because secrets are read at start-up and gunicorn and
+   Redis keep the old certificate in memory:
+   `docker compose $LIVE up -d --no-deps --force-recreate <service>` where `<service>` is `backend` for `backend`, `nginx`
+   for `nginx-client`, and `redis` for `redis`. **Renewing the Redis certificate restarts Redis, which signs every user out and
+   clears the jti deny-list and the limiter counters**: do it in a quiet hour and announce it.
+4. Re-run `check-internal-tls.sh` and `--check`, then return `ca.key` to offline storage.
+5. Renewing the CA itself needs a new `ca.crt` on every service, so all four leaves are reissued and all of
+   `backend`, `worker`, `migrate`, `nginx` and `redis` are recreated in one window.

@@ -38,3 +38,4 @@ loadtest/out/
 security-tests/out/
 security-tests/evidence-out/
 deploy/loadtest/nginx.loadtest.conf
+zz-certtest-*/

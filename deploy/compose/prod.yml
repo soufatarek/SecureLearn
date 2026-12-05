@@ -20,7 +20,10 @@ services:
   migrate:
     environment: *turnstile-required
   backend:
-    environment: *turnstile-required
+    # 8 gunicorn workers (default 3): docs/evidence/loadtest/2026-12-05/RESULTS.md run 3 (median 130.6 ms vs 932.8 ms).
+    environment:
+      <<: *turnstile-required
+      GUNICORN_WORKERS: "8"
   worker:
     environment: *turnstile-required
   nginx:

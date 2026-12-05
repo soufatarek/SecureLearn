@@ -12,6 +12,10 @@
 #            then read security emails at http://localhost:8025
 #   test     backend tests on PostgreSQL
 #
+# Internal transport (D42): Redis is TLS 1.3 only (plain port off, uid 999); nginx -> backend is mTLS 1.3 (client
+# certificate from the internal service CA, gunicorn CERT_REQUIRED); Postgres is verify-full with its own CA.
+# Certificates: sh deploy/scripts/gen-internal-certs.sh (called by init-secrets.sh); ca.key is never mounted.
+#
 # Networks: edge (fixed 172.31.250.0/24: nginx, waf, cloudflared) -> app (internal:
 # nginx/waf<->backend) -> data (internal, no internet route: backend/worker<->postgres/redis);
 # scan (internal: worker<->clamd only, the backend is not on it).
@@ -41,6 +45,8 @@ x-backend-env: &backend-env
   DB_SSLMODE: ${DB_SSLMODE:-verify-full}       # certificate chain AND hostname ("postgres") are verified
   DB_SSLROOTCERT: /run/secrets/pg_ca_cert
   REDIS_HOST: redis
+  REDIS_TLS: "true"                                 # D42: rediss:// verified against the internal CA and hostname
+  REDIS_TLS_CA_FILE: /run/secrets/internal_ca_cert
   TRUSTED_PROXY_IPS: 172.31.251.4          # nginx on the app network; keep in sync with its ipv4_address
   GUNICORN_FORWARDED_ALLOW_IPS: 172.31.251.4
   FIELD_ENCRYPTION_ACTIVE_KEY: ${FIELD_ENCRYPTION_ACTIVE_KEY:-k1}
@@ -66,6 +72,7 @@ x-backend-secrets: &backend-secrets
   - db_app_password
   - pg_ca_cert
   - redis_password
+  - internal_ca_cert
   - django_secret_key
   - field_encryption_keys
   - turnstile_secret_key
@@ -154,16 +161,17 @@ services:
       retries: 20
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     <<: *hardening
+    user: "999:1000"            # not root: the image entrypoint only drops privileges when $1 is redis-server
     cap_drop: [ALL]
-    cap_add: [SETUID, SETGID]   # entrypoint drops to the redis user
-    command: ["sh", "-c", "exec redis-server --requirepass \"$$(cat /run/secrets/redis_password)\" --save '' --appendonly no --protected-mode yes"]
-    secrets: [redis_password]
-    tmpfs: [/data]
+    # TLS 1.3 only on 6379 (D42); the plaintext port is off. Clients are authenticated by the password, not a client cert.
+    command: ["sh", "-c", "pw=\"$$(cat /run/secrets/redis_password)\"; [ -n \"$$pw\" ] || { echo redis_password is empty >&2; exit 1; }; exec redis-server --port 0 --tls-port 6379 --tls-cert-file /run/secrets/redis_tls_cert --tls-key-file /run/secrets/redis_tls_key --tls-ca-cert-file /run/secrets/internal_ca_cert --tls-auth-clients no --tls-protocols TLSv1.3 --requirepass \"$$pw\" --save '' --appendonly no --protected-mode yes"]
+    secrets: [redis_password, internal_ca_cert, redis_tls_cert, redis_tls_key]
+    tmpfs: ["/data:uid=999,gid=1000,mode=0700"]
     networks: [data]
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$$(cat /run/secrets/redis_password)\" --no-auth-warning ping | grep -q PONG"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/redis_password)\" redis-cli --tls --cacert /run/secrets/internal_ca_cert -h 127.0.0.1 -p 6379 ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -179,7 +187,7 @@ services:
       DB_USER: lms_migrate
       DB_PASSWORD_FILE: /run/secrets/db_migrate_password
     command: ["sh", "-c", "python manage.py migrate --noinput && python manage.py sync_rbac"]
-    secrets: [db_migrate_password, pg_ca_cert, redis_password, django_secret_key, field_encryption_keys, turnstile_secret_key, jwt_signing_key, jwt_previous_public_keys]
+    secrets: [db_migrate_password, pg_ca_cert, redis_password, internal_ca_cert, django_secret_key, field_encryption_keys, turnstile_secret_key, jwt_signing_key, jwt_previous_public_keys]
     tmpfs: [/tmp]
     networks: [data]
     depends_on:
@@ -208,8 +216,25 @@ services:
   backend:
     image: securelearn-backend:local
     <<: *hardening
-    environment: *backend-env
-    secrets: *backend-secrets
+    environment:
+      <<: *backend-env
+      GUNICORN_TLS_CERT: /run/secrets/backend_tls_cert    # mTLS (D42): nginx must present a client cert from the internal CA
+      GUNICORN_TLS_KEY: /run/secrets/backend_tls_key
+      GUNICORN_TLS_CA: /run/secrets/internal_ca_cert
+    secrets:   # spelled out: YAML cannot extend an alias list
+      - db_app_password
+      - pg_ca_cert
+      - redis_password
+      - internal_ca_cert
+      - django_secret_key
+      - field_encryption_keys
+      - turnstile_secret_key
+      - jwt_signing_key
+      - jwt_previous_public_keys
+      - transcript_previous_public_keys
+      - transcript_signing_key
+      - backend_tls_cert
+      - backend_tls_key
     tmpfs: [/tmp]   # multipart uploads stream to temp files here (never into memory)
     volumes:
       - uploads:/var/lib/securelearn/uploads
@@ -227,7 +252,7 @@ services:
     # Embedded beat (-B) is fine for a single worker replica; move beat to its own service if the worker is scaled.
     # Schedule file lives on tmpfs because the container is read_only.
     command: ["celery", "-A", "config", "worker", "-B", "-s", "/tmp/celerybeat-schedule", "--loglevel=INFO", "--concurrency=2"]
-    secrets: [db_app_password, pg_ca_cert, redis_password, django_secret_key, field_encryption_keys, turnstile_secret_key, jwt_signing_key, jwt_previous_public_keys]
+    secrets: [db_app_password, pg_ca_cert, redis_password, internal_ca_cert, django_secret_key, field_encryption_keys, turnstile_secret_key, jwt_signing_key, jwt_previous_public_keys]
     tmpfs: [/tmp]
     volumes:
       - uploads:/var/lib/securelearn/uploads
@@ -327,6 +352,15 @@ services:
         target: /etc/nginx/tls/origin.key
         read_only: true
         bind: {create_host_path: false}
+    secrets: [internal_ca_cert, nginx_client_cert, nginx_client_key]
+    healthcheck:   # exercises nginx -> mTLS -> gunicorn; -k only for the loopback edge cert, which is not the hop under test
+      # Host 127.0.0.1: the same DJANGO_ALLOWED_HOSTS entry the existing backend healthcheck already relies on.
+      test: ["CMD", "curl", "-fsSk", "-o", "/dev/null", "https://127.0.0.1:8443/api/v1/health/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+      start_interval: 2s
     ports:
       - "127.0.0.1:8080:8080"
       - "127.0.0.1:8443:8443"
@@ -383,7 +417,8 @@ services:
       - "127.0.0.1:9443:8443"
     networks:
       edge: {ipv4_address: 172.31.250.3}
-    depends_on: [nginx]
+    depends_on:
+      nginx: {condition: service_healthy}
 
   mailpit:                       # profile `mail`, LOCAL ONLY: catches outgoing mail, UI on 127.0.0.1:8025
     profiles: ["mail"]
@@ -504,6 +539,13 @@ secrets:
   db_readonly_password: {file: ./secrets/db_readonly_password}
   db_audit_password: {file: ./secrets/db_audit_password}
   redis_password: {file: ./secrets/redis_password}
+  internal_ca_cert: {file: ./secrets/tls/internal/ca.crt}   # SecureLearn Internal Service CA (D42); ca.key is never mounted
+  backend_tls_cert: {file: ./secrets/tls/internal/backend.crt}
+  backend_tls_key: {file: ./secrets/tls/internal/backend.key}
+  nginx_client_cert: {file: ./secrets/tls/internal/nginx-client.crt}
+  nginx_client_key: {file: ./secrets/tls/internal/nginx-client.key}
+  redis_tls_cert: {file: ./secrets/tls/internal/redis.crt}
+  redis_tls_key: {file: ./secrets/tls/internal/redis.key}
   django_secret_key: {file: ./secrets/django_secret_key}
   field_encryption_keys: {file: ./secrets/field_encryption_keys}
   pg_server_key: {file: ./secrets/tls/pg/server.key}

@@ -1,7 +1,8 @@
 # LOAD TEST overlay (M09-03, WP5): a SEPARATE Compose project that runs on the same host NEXT TO the live stack and
 # never touches it. LOCAL ONLY. See loadtest/README.md for the exact commands.
 #
-#   docker compose -f docker-compose.yml -f deploy/compose/loadtest.yml up -d --build nginx backend worker
+#   docker compose -f docker-compose.yml -f deploy/compose/loadtest.yml build migrate nginx   # backend/worker reuse migrate's image
+#   docker compose -f docker-compose.yml -f deploy/compose/loadtest.yml up -d nginx backend worker
 #
 # What makes it separate from the live project `securelearn`:
 #   * project name `securelearn-loadtest`: containers, networks and volumes are all prefixed with it (own pgdata,
@@ -48,7 +49,10 @@ services:
     environment: *loadtest-env
   backend:
     image: securelearn-loadtest-backend:local
-    environment: *loadtest-env
+    # 8 workers: docs/evidence/loadtest/2026-12-05/RESULTS.md run 3 (median 130.6 ms vs 932.8 ms with 3).
+    environment:
+      <<: *loadtest-env
+      GUNICORN_WORKERS: "8"
   worker:
     image: securelearn-loadtest-backend:local
     environment: *loadtest-env
@@ -147,6 +151,13 @@ secrets:
   db_readonly_password: {file: ./secrets-loadtest/db_readonly_password}
   db_audit_password: {file: ./secrets-loadtest/db_audit_password}
   redis_password: {file: ./secrets-loadtest/redis_password}
+  internal_ca_cert: {file: ./secrets-loadtest/tls/internal/ca.crt}
+  backend_tls_cert: {file: ./secrets-loadtest/tls/internal/backend.crt}
+  backend_tls_key: {file: ./secrets-loadtest/tls/internal/backend.key}
+  nginx_client_cert: {file: ./secrets-loadtest/tls/internal/nginx-client.crt}
+  nginx_client_key: {file: ./secrets-loadtest/tls/internal/nginx-client.key}
+  redis_tls_cert: {file: ./secrets-loadtest/tls/internal/redis.crt}
+  redis_tls_key: {file: ./secrets-loadtest/tls/internal/redis.key}
   django_secret_key: {file: ./secrets-loadtest/django_secret_key}
   field_encryption_keys: {file: ./secrets-loadtest/field_encryption_keys}
   pg_server_key: {file: ./secrets-loadtest/tls/pg/server.key}

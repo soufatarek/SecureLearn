@@ -15,10 +15,11 @@ FROM nginxinc/nginx-unprivileged:1.28-alpine
 # `apk upgrade`. We load no dynamic modules (see nginx.conf), so remove them and install
 # Alpine's nginx. nginx.conf overrides pid/temp paths to /tmp, so Alpine's compiled-in paths are fine.
 # Revert to the base image's nginx (drop this step) once nginx-unprivileged ships >= 1.28.3.
+# curl: the compose healthcheck calls nginx -> mTLS -> gunicorn (D42).
 # Cleanup: leftover .apk-new config, Alpine's http.d, and the orphaned nginx.org signing key.
 USER root
 RUN apk del --no-cache nginx-module-geoip nginx-module-image-filter nginx-module-njs nginx-module-xslt \
- && apk add --no-cache --upgrade nginx \
+ && apk add --no-cache --upgrade nginx curl \
  && apk upgrade --no-cache \
  && rm -f /etc/nginx/*.apk-new /etc/apk/keys/nginx_signing.rsa.pub \
  && rm -rf /etc/nginx/http.d

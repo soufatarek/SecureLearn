@@ -16,6 +16,7 @@ from .base import (
     AV_SCANNER,
     CLAMAV_HOST,
     CSRF_TRUSTED_ORIGINS,
+    DATABASES,
     DB_HOST,
     FIELD_ENCRYPTION_KEYS,
     FRONTEND_ORIGIN,
@@ -23,6 +24,8 @@ from .base import (
     JWT_PREVIOUS_PUBLIC_KEYS,
     JWT_SIGNING_KEY,
     REDIS_HOST,
+    REDIS_TLS,
+    REDIS_TLS_CA_FILE,
     SUBMISSION_UPLOAD_ROOT,
     TRANSCRIPT_PREVIOUS_PUBLIC_KEYS,
     TRANSCRIPT_SIGNING_KEY,
@@ -54,6 +57,15 @@ if not TURNSTILE_DISABLED:
 for _name, _value in _required.items():
     if not _value:
         raise ImproperlyConfigured(f"{_name} must be set in production")
+
+# Internal transport (D42): Redis over TLS verified against the internal CA, Postgres over verify-full.
+if not REDIS_TLS:
+    raise ImproperlyConfigured("REDIS_TLS must be true in production (D42)")
+if not REDIS_TLS_CA_FILE or not os.path.isfile(REDIS_TLS_CA_FILE):
+    raise ImproperlyConfigured("REDIS_TLS_CA_FILE must name the internal CA file")
+_db_options = DATABASES["default"].get("OPTIONS", {})
+if _db_options.get("sslmode") != "verify-full" or not _db_options.get("sslrootcert"):
+    raise ImproperlyConfigured("DB_SSLMODE must be verify-full with DB_SSLROOTCERT in production")
 
 if not TURNSTILE_DISABLED and not TURNSTILE_ALLOW_TEST_CONFIG:
     # Cloudflare's test secrets pass or fail every token, and its test hostname is example.com.

@@ -51,4 +51,5 @@ if [ ! -s "$S/tls/origin.key" ]; then
   chmod 0644 "$S/tls/origin.key"
 fi
 sh deploy/scripts/gen-pg-certs.sh "$S"
+sh deploy/scripts/gen-internal-certs.sh "$S"
 echo "Secrets ready in ./$S (never commit them)."
