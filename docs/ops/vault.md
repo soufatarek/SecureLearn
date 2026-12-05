@@ -16,6 +16,8 @@ environment. **Vault Agent** renders every secret as a file into that location, 
 | `secret/securelearn/jwt` | `signing_key` (Ed25519 PKCS#8 PEM), optional `previous_public_keys` | `jwt_signing_key`, `jwt_previous_public_keys` |
 | `secret/securelearn/transcript` | `signing_key` (a different Ed25519 key), optional `previous_public_keys` | `transcript_signing_key`, `transcript_previous_public_keys` |
 | `secret/securelearn/cloudflared` | `token` | `cloudflared_token` (add a template alike the others) |
+| `secret/securelearn/minio` | `root_user`, `root_password`, `backup_access_key`, `backup_secret_key` | `minio_root_user`, `minio_root_password`, `minio_backup_access_key`, `minio_backup_secret_key` (WP7c, D44; alphanumeric only because the backup tooling embeds them in `MC_HOST_` URLs) |
+| `pki/` (Vault PKI, intermediate of an offline root) | one role per leaf: `backend`, `nginx-client`, `redis`, `minio` (same SANs and key usages as `gen-internal-certs.sh`) | `tls/internal/<leaf>.crt` and `.key`, plus `tls/internal/ca.crt` (the CA chain). Production replaces `gen-internal-certs.sh` and keeps `ca.key` out of the host (D42) |
 
 Config: `deploy/vault/agent.hcl`, templates in `deploy/vault/templates/*.ctmpl`, least-privilege policy
 `deploy/vault/policy-securelearn-app.hcl` (read-only on `secret/data/securelearn/*`).

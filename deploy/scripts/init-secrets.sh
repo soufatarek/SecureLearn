@@ -22,6 +22,12 @@ gen() { [ -s "$S/$1" ] || head -c 96 /dev/urandom | base64 | tr -d '\n/+=' | hea
 for name in db_superuser_password db_migrate_password db_app_password db_readonly_password \
             db_audit_password redis_password; do gen "$name"; done
 gen django_secret_key 64
+# MinIO warm tier (WP7c, D44). Alphanumeric only, so they are safe inside MC_HOST_ URLs. The root credential is mounted only
+# into minio and minio-init; the backup scripts use the least-privilege backup-writer pair.
+gen minio_root_user 20
+gen minio_root_password 48
+gen minio_backup_access_key 20
+gen minio_backup_secret_key 48
 # Cloudflare Turnstile ALWAYS-PASS test secret (documented by Cloudflare). LOCAL USE ONLY: it accepts every
 # token. Production: the real secret is rendered by Vault Agent into /run/secrets/turnstile_secret_key.
 [ -s "$S/turnstile_secret_key" ] || printf %s "1x0000000000000000000000000000000AA" > "$S/turnstile_secret_key"

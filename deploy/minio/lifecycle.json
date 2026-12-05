@@ -1,0 +1,1 @@
+{"Rules":[{"ID":"expire-after-35d","Status":"Enabled","Filter":{"Prefix":""},"Expiration":{"Days":35},"NoncurrentVersionExpiration":{"NoncurrentDays":1}}]}

@@ -7,7 +7,7 @@
 # What makes it separate from the live project `securelearn`:
 #   * project name `securelearn-loadtest`: containers, networks and volumes are all prefixed with it (own pgdata,
 #     redis, uploads), so `down -v` on this project can never delete live data;
-#   * every network has its own subnet (172.31.240.0/24 to 172.31.246.0/24; live uses 172.31.250 to 172.31.252);
+#   * every network has its own subnet (172.31.240.0/24 to 172.31.247.0/24; live uses 172.31.250 to 172.31.252);
 #   * its own image tags (securelearn-loadtest-*): building here cannot retag the live images;
 #   * its own host port 127.0.0.1:9443 (live: 8080/8443), and ClamAV is not started (nothing in this test uploads);
 #   * waf, cloudflared, mailpit, vault-agent, loki, promtail and test are moved to a profile nobody enables, so even
@@ -108,6 +108,19 @@ services:
   promtail:
     profiles: !override ["never-in-loadtest"]
     volumes: !reset []
+  # WP7c warm tier: never part of the load test either (the rehearsal re-enables it with deploy/compose/loadtest-minio.yml).
+  minio:
+    profiles: !override ["never-in-loadtest"]
+    image: securelearn-loadtest-minio:local
+    volumes: !override
+      - minio_data:/data
+      - {type: bind, source: ./secrets-loadtest/tls/internal/minio.crt, target: /certs/public.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./secrets-loadtest/tls/internal/minio.key, target: /certs/private.key, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./secrets-loadtest/tls/internal/ca.crt, target: /certs/CAs/ca.crt, read_only: true, bind: {create_host_path: false}}
+  minio-init:
+    profiles: !override ["never-in-loadtest"]
+  mc-backup:
+    profiles: !override ["never-in-loadtest"]
   test:
     profiles: !override ["never-in-loadtest"]
 
@@ -142,6 +155,10 @@ networks:
     ipam:
       config: !override
         - subnet: 172.31.246.0/24
+  storage:
+    ipam:
+      config: !override
+        - subnet: 172.31.247.0/24
 
 # Load-test secrets (L-a): same names as docker-compose.yml, files from ./secrets-loadtest only.
 secrets:
@@ -169,3 +186,7 @@ secrets:
   transcript_previous_public_keys: {file: ./secrets-loadtest/transcript_previous_public_keys}
   turnstile_secret_key: {file: ./secrets-loadtest/turnstile_secret_key}
   cloudflared_token: {file: ./secrets-loadtest/cloudflared_token}   # never created: no service uses it here
+  minio_root_user: {file: ./secrets-loadtest/minio_root_user}
+  minio_root_password: {file: ./secrets-loadtest/minio_root_password}
+  minio_backup_access_key: {file: ./secrets-loadtest/minio_backup_access_key}
+  minio_backup_secret_key: {file: ./secrets-loadtest/minio_backup_secret_key}

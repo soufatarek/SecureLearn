@@ -69,6 +69,19 @@ def test_offline_ca_key_blocks_issuing_but_not_a_complete_set(certdir):
     assert (d / "ca.crt").read_bytes() == ca_before and not (d / "ca.key").exists()
 
 
+def test_ca_key_without_ca_crt_is_refused_with_no_changes(certdir):
+    name, d = certdir
+    assert _run(name).returncode == 0
+    (d / "ca.crt").unlink()
+    (d / "redis.crt").unlink()
+    snapshot = {p.name: p.read_bytes() for p in d.iterdir()}
+    refused = _run(name)
+    assert refused.returncode == 1 and "ca.crt is missing" in refused.stderr
+    assert {p.name: p.read_bytes() for p in d.iterdir()} == snapshot  # no new CA, no leaf issued
+    renew = _run(name, "--renew", "backend")
+    assert renew.returncode == 1 and (d / "backend.crt").exists()
+
+
 def test_renew_keeps_the_ca_and_changes_the_leaf(certdir):
     name, d = certdir
     assert _run(name).returncode == 0

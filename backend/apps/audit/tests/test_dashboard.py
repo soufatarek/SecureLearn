@@ -49,7 +49,8 @@ def test_shape_and_audit_of_the_view(world, client_for):
     assert len(body["failed_logins"]["by_hour"]) == 24
     assert body["uploads"] == {"pending": 0, "clean": 0, "infected": 0}
     assert body["backups"] == {"dump": {"last_ok_at": None, "status": "UNKNOWN"},
-                               "restore_test": {"last_ok_at": None, "status": "UNKNOWN"}}
+                               "restore_test": {"last_ok_at": None, "status": "UNKNOWN"},
+                               "warm_copy": {"last_ok_at": None, "status": "UNKNOWN"}}
     assert AuditLog.objects.filter(action="audit.dashboard.view", actor=world.auditor).exists()
 
 
@@ -210,3 +211,32 @@ def test_record_backup_event_rejects_bad_arguments(args):
     with pytest.raises(CommandError):
         call_command("record_backup_event", *args)
     assert not AuditLog.objects.filter(action__startswith="backup.").exists()
+
+
+def test_warm_copy_status_ok_stale_failed_unknown(world, client_for):
+    assert _status(world, client_for, "warm_copy")["status"] == "UNKNOWN"
+    _backup("dump", "ok", datetime.timedelta(hours=1))  # a local dump alone is not an immutable copy
+    assert _status(world, client_for, "warm_copy")["status"] == "UNKNOWN"
+    _backup("warm_copy", "ok", datetime.timedelta(hours=30))
+    assert _status(world, client_for, "warm_copy")["status"] == "STALE"
+    _backup("warm_copy", "ok", datetime.timedelta(hours=3))
+    ok = _status(world, client_for, "warm_copy")
+    assert ok["status"] == "OK" and ok["last_ok_at"] is not None
+    _backup("warm_copy", "failed", datetime.timedelta(minutes=1))
+    failed = _status(world, client_for, "warm_copy")
+    assert failed["status"] == "FAILED" and failed["last_ok_at"] == ok["last_ok_at"]
+    _backup("warm_copy", "ok", datetime.timedelta(seconds=10))
+    assert _status(world, client_for, "warm_copy")["status"] == "OK"
+    assert _status(world, client_for, "dump")["status"] == "OK"
+
+
+def test_record_backup_event_accepts_warm_copy():
+    digest = hashlib.sha256(b"y").hexdigest()
+    call_command("record_backup_event", "--kind", "warm_copy", "--status", "ok", "--sha256", digest)
+    assert AuditLog.objects.get(action="backup.warm_copy.ok").object_id == digest
+
+
+def test_backup_status_ignores_rows_not_written_by_the_backup_service(world, client_for):
+    _row("backup.warm_copy.ok", Outcome.SUCCESS, age=datetime.timedelta(hours=1), actor_role="SYSADMIN",
+         object_type="backup")
+    assert _status(world, client_for, "warm_copy")["status"] == "UNKNOWN"

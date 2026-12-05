@@ -33,7 +33,14 @@ sign_file "$uploads.tmp" "$uploads"
 mv "$uploads.tmp" "$uploads"
 (cd "$(dirname "$uploads")" && sha256sum "$(basename "$uploads")" > "$(basename "$uploads").sha256")
 replicate "$dump" "$dump.sha256" "$dump.sig" "$globals" "$globals.sha256" "$globals.sig"   "$uploads" "$uploads.sha256" "$uploads.sig"
+# Immutable copy (D44). A warm-tier failure never hides a good local dump, but it fails the unit visibly (exit below).
+warm_rc=0
+replicate_warm "$dump" "$dump.sha256" "$dump.sig" "$globals" "$globals.sha256" "$globals.sig" "$uploads" "$uploads.sha256" "$uploads.sig" || warm_rc=$?
 "$(dirname "$0")/prune.sh"
 ok=1
 record_backup dump ok "$(awk '{print $1}' "$dump.sha256")"
+if [ "${WARM_TIER:-0}" = 1 ]; then
+  if [ "$warm_rc" -eq 0 ]; then record_backup warm_copy ok "$(awk '{print $1}' "$dump.sha256")"; else record_backup warm_copy failed; fi
+fi
 log "nightly backup OK: $(basename "$dump")"
+exit "$warm_rc"

@@ -30,6 +30,7 @@ const DATA: SecurityDashboard = {
   backups: {
     dump: { last_ok_at: '2026-12-05T01:00:00Z', status: 'OK' },
     restore_test: { last_ok_at: null, status: 'UNKNOWN' },
+    warm_copy: { last_ok_at: '2026-12-03T01:05:00Z', status: 'STALE' },
   },
 }
 
@@ -54,6 +55,8 @@ describe('SecurityDashboardPage', () => {
     expect(screen.getByText('grade.edit')).toBeInTheDocument()
     expect(screen.getByText('OK')).toBeInTheDocument()
     expect(screen.getByText('UNKNOWN')).toBeInTheDocument()
+    expect(screen.getByText('Immutable copy (MinIO, object lock)')).toBeInTheDocument()
+    expect(screen.getByText('STALE')).toBeInTheDocument()
     expect(screen.getByLabelText('Failed sign-ins per hour').querySelectorAll('progress')).toHaveLength(2)
     expect(get).toHaveBeenCalledWith('/audit/dashboard/', expect.objectContaining({ query: { hours: 24 } }))
   })

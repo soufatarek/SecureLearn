@@ -1,5 +1,5 @@
 # Production overlay:
-#   docker compose -f docker-compose.yml -f deploy/compose/prod.yml --profile waf --profile edge up -d
+#   docker compose -f docker-compose.yml -f deploy/compose/prod.yml --profile waf --profile edge --profile storage up -d
 # - nginx and the WAF are no longer published: the only way in is
 #   Cloudflare -> cloudflared -> waf -> nginx (a local client could otherwise spoof CF-Connecting-IP).
 # - the WAF verifies nginx's certificate (mount the Origin CA and set PROXY_SSL_CA_CERT_FILE).

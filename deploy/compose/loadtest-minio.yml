@@ -1,0 +1,16 @@
+# WP7c REHEARSAL overlay (LOCAL ONLY, project securelearn-loadtest): re-enables the MinIO warm tier that loadtest.yml keeps
+# out of every default run. It changes nothing but the profiles, so the rehearsal runs the same services and the same
+# secrets-loadtest files. Never combine with prod.yml and never use it on the live project.
+#   COMPOSE="docker compose -f docker-compose.yml -f deploy/compose/loadtest.yml -f deploy/compose/loadtest-minio.yml"
+#   $COMPOSE --profile storage up -d --build minio minio-init
+#   $COMPOSE --profile backup run --rm -T mc-backup put dumps/<file>
+#   $COMPOSE down -v      # `name:` below pins the project, so this removes only the loadtest volumes
+name: securelearn-loadtest
+
+services:
+  minio:
+    profiles: !override ["storage"]
+  minio-init:
+    profiles: !override ["storage"]
+  mc-backup:
+    profiles: !override ["backup"]

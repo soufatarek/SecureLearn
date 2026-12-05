@@ -59,7 +59,7 @@ cp .env.example .env     # non-secret overrides: DJANGO_ALLOWED_HOSTS, DJANGO_CS
 # Production also needs TURNSTILE_SITE_KEY and TURNSTILE_EXPECTED_HOSTNAMES in .env (see Turnstile below),
 # and WEBAUTHN_RP_ID (public hostname) and FRONTEND_ORIGIN (https://<public hostname>); production settings refuse localhost.
 # Changing WEBAUTHN_RP_ID later invalidates passkeys registered under the old RP ID.
-docker compose -f docker-compose.yml -f deploy/compose/prod.yml --profile waf --profile edge up -d --build
+docker compose -f docker-compose.yml -f deploy/compose/prod.yml --profile waf --profile edge --profile storage up -d --build
 docker compose exec backend python manage.py check --deploy
 BOOTSTRAP_PASSWORD='<12+ chars>' docker compose run --rm migrate python manage.py bootstrap_sysadmin --email admin@example.org
 ```
@@ -223,7 +223,7 @@ While `deploy/compose/mailcatcher.yml` is active, add it to every compose comman
 are recreated without it and mail stops being caught:
 
 ```sh
-docker compose -f docker-compose.yml -f deploy/compose/prod.yml -f deploy/compose/mailcatcher.yml   --profile waf --profile edge --profile mail up -d
+docker compose -f docker-compose.yml -f deploy/compose/prod.yml -f deploy/compose/mailcatcher.yml   --profile waf --profile edge --profile storage --profile mail up -d
 ```
 
 To remove it once a TLS relay is configured: set the real `EMAIL_*` settings, recreate `backend` and `worker`
@@ -234,7 +234,7 @@ without the overlay (the same command without `-f deploy/compose/mailcatcher.yml
 
 1. CI must be green (`CI gate`). Dependabot PRs follow the same path.
 2. Take an out-of-cycle backup: `deploy/backup/pg-dump-nightly.sh`.
-3. `git pull && docker compose -f docker-compose.yml -f deploy/compose/prod.yml --profile waf --profile edge up -d --build`.
+3. `git pull && docker compose -f docker-compose.yml -f deploy/compose/prod.yml --profile waf --profile edge --profile storage up -d --build`.
 4. Smoke test: `/api/v1/health/`, login as a test user, `manage.py check --deploy`, `manage.py verify_audit_chain`.
 5. Rollback: check out the previous tag and re-run step 3. Migrations are forward-only: if a migration must be undone,
    restore the pre-deploy backup (`docs/ops/backup-restore.md`) rather than hand-editing the schema.

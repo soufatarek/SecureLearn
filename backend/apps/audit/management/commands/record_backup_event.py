@@ -10,13 +10,13 @@ from django.core.management.base import BaseCommand, CommandError
 
 from apps.audit.services import Outcome, record
 
-KINDS = ("dump", "base", "restore_test")
+KINDS = ("dump", "base", "restore_test", "warm_copy")
 STATUSES = ("ok", "failed")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
 class Command(BaseCommand):
-    help = "Record a backup event: --kind {dump,base,restore_test} --status {ok,failed} [--sha256 HEX64]"
+    help = "Record a backup event: --kind {dump,base,restore_test,warm_copy} --status {ok,failed} [--sha256 HEX64]"
 
     def add_arguments(self, parser):
         parser.add_argument("--kind", required=True, choices=KINDS)

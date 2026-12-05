@@ -33,6 +33,23 @@ replicate() {
     rsync -a --chmod=F600 -e "ssh -o BatchMode=yes" "$@" "$OFFSITE_RSYNC"/ && log "copied off site"
   fi
 }
+# replicate_warm FILE...: copy to the MinIO warm tier (Object Lock COMPLIANCE, D44) with the least-privilege
+# backup-writer key, through the one-shot mc-backup container. WARM_TIER=1 enables it. Returns the upload status so
+# the caller can fail the systemd unit without hiding a good local backup. The run is bounded: `timeout` (WARM_TIMEOUT
+# seconds, default 3600, then SIGKILL after 60 s) and a named container that is force-removed if it had to be killed.
+replicate_warm() {
+  if [ "${WARM_TIER:-0}" != 1 ]; then log "warm tier disabled"; return 0; fi
+  local rels=() f rc=0 name="mc-backup-$$"
+  for f in "$@"; do rels+=("${f#"$BACKUP_DIR"/}"); done
+  (cd "$COMPOSE_DIR" && timeout --kill-after=60 "${WARM_TIMEOUT:-3600}" docker compose -p "$COMPOSE_PROJECT" \
+    run --rm -T --name "$name" -v "$BACKUP_DIR:/backup:ro" mc-backup put "${rels[@]}") || rc=$?
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+    log "ERROR warm tier upload timed out"
+    docker rm -f "$name" >/dev/null 2>&1 || true
+  fi
+  if [ "$rc" -eq 0 ]; then log "copied to warm tier (object lock)"; else log "ERROR warm tier upload failed"; fi
+  return "$rc"
+}
 # Backup signing (detached signatures on the dumps). BACKUP_SIGNING_KEY: fingerprint of the signing key whose
 # PRIVATE half lives on the backup host (used by pg-dump-nightly.sh). BACKUP_SIGNER_FPR: the fingerprint restore.sh
 # trusts (the restore host only needs the signing PUBLIC key). Each script requires only the one it uses.

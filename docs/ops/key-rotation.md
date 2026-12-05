@@ -83,8 +83,34 @@ expires before a leaf.
 3. **A renewed file does nothing until its container is recreated**, because secrets are read at start-up and gunicorn and
    Redis keep the old certificate in memory:
    `docker compose $LIVE up -d --no-deps --force-recreate <service>` where `<service>` is `backend` for `backend`, `nginx`
-   for `nginx-client`, and `redis` for `redis`. **Renewing the Redis certificate restarts Redis, which signs every user out and
+   for `nginx-client`, `redis` for `redis` and `minio` for `minio` (`--profile storage`; MinIO reloads nothing at runtime, and
+   the backups that night wait for it: renew outside 02:00 to 03:30). **Renewing the Redis certificate restarts Redis, which signs every user out and
    clears the jti deny-list and the limiter counters**: do it in a quiet hour and announce it.
 4. Re-run `check-internal-tls.sh` and `--check`, then return `ca.key` to offline storage.
 5. Renewing the CA itself needs a new `ca.crt` on every service, so all four leaves are reissued and all of
    `backend`, `worker`, `migrate`, `nginx` and `redis` are recreated in one window.
+
+## CA rollover (overlap)
+
+Keep every service trusting both CAs while the leaves move. (1) Generate the new CA in a scratch directory and append its
+certificate to `secrets/tls/internal/ca.crt`, so `ca.crt` holds the old CA and the new CA (the services trust either).
+(2) Recreate `backend`, `worker`, `migrate`, `nginx`, `redis` and `minio` so they read the bundle. (3) Reissue the four leaves from
+the new CA (`--renew <leaf>` once `ca.key` is the new key, one leaf per window; recreate its service). (4) When every leaf comes
+from the new CA, replace `ca.crt` with the new CA alone and recreate the services again. `--check` verifies each leaf against
+whatever `ca.crt` holds, so it passes during the overlap.
+
+## MinIO backup-writer key rotation (D44)
+
+The backup scripts use the least-privilege user `securelearn-backup-writer`, whose key pair is `secrets/minio_backup_access_key`
+and `secrets/minio_backup_secret_key` (Vault in production). `minio-init` can be re-run at any time and re-applies the
+user from those files, so rotating the secret is:
+
+1. Overwrite `secrets/minio_backup_secret_key` with the new value (alphanumeric, 48 characters, no spaces or quotes).
+2. `docker compose $LIVE --profile storage run --rm minio-init`. It runs `mc admin user add` with the new secret (which
+   replaces the secret of the existing access key) and keeps the policy attached.
+3. Run `fetch-warm.sh` for last night's dump to prove the new key works, and the next nightly run proves `put`.
+
+To change the access key as well, add the new user (new `minio_backup_access_key`, re-run `minio-init`), then remove the old
+user as root: `mc admin user remove warm <old-access-key>`. Object Lock is unaffected: no credential can change a locked version.
+Rotating the MinIO root credential: stop `minio`, change both `minio_root_*` files, start `minio` and `minio-init`
+(the root credential is mounted only into those two services). **Rehearse every rotation on `securelearn-loadtest` first** (`deploy/compose/loadtest-minio.yml`; see `backup-restore.md`, Root admin commands).

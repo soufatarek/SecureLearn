@@ -19,10 +19,12 @@ with another cipher (for example by an old script) must be re-encrypted from its
 | Nightly logical dump | `deploy/backup/pg-dump-nightly.sh` / `securelearn-backup.timer` | 02:15 daily | `dumps/securelearn-<ts>.dump.gpg` (+ globals, roles) and `dumps/uploads-<ts>.tar.gpg` (coursework files), each with `.sha256` and a detached signature `.sig` |
 | Weekly base backup | `deploy/backup/base-backup.sh` / `securelearn-basebackup.timer` | Sun 03:30 | `base/base-<ts>.tar.gz.gpg` (PITR starting point) |
 | WAL archiving | postgres `archive_command` -> `wal_archive` volume; `deploy/backup/wal-ship.sh` / `securelearn-wal-ship.timer` | every 5 min (and `archive_timeout=300`) | `wal/<segment>.gz.gpg` |
-| Retention | `deploy/backup/prune.sh` (called by the jobs) | with each job | deletes anything older than 35 days locally and on the offline drive |
+| Retention | `deploy/backup/prune.sh` (called by the jobs) | with each job | deletes anything older than 35 days locally and on the offline drive (the warm tier expires its own objects after 35 days, none earlier than the 30-day lock) |
 
-Copies: local LUKS disk (`BACKUP_DIR`), **offline drive** (`OFFLINE_DIR`, rotated weekly, stored in a locked room) and
-**off-site** (`OFFSITE_RSYNC`, SSH key restricted to the backup path; prune there with the same 35-day policy).
+Copies: local LUKS disk (`BACKUP_DIR`), the **MinIO warm tier** (Object Lock COMPLIANCE 30 days, `WARM_TIER=1`; see Storage tiers
+below), the **offline drive** (`OFFLINE_DIR`, rotated weekly, stored in a locked room) and **off-site** (`OFFSITE_RSYNC`, SSH key
+restricted to the backup path; prune there with the same 35-day policy). The warm tier receives the nightly set and the weekly base
+backup, not WAL.
 
 ## Install
 
@@ -50,7 +52,116 @@ fingerprint, confirmed out of band. Base backups and WAL segments are still unsi
 forged base backup could plant `postgresql.auto.conf`), so treat them as trusted only from the backup host.
 
 Monitoring: alert (Wazuh/Loki) when no `nightly backup OK` line appears within 26 hours, when the `wal_archive`
-volume grows (shipping stalled), or when `pg_stat_archiver.failed_count` increases.
+volume grows (shipping stalled), or when `pg_stat_archiver.failed_count` increases. **Disk usage (warm tier):** alert when the
+Docker data disk is above 80% used, and check `mc quota info` / `mc du warm/securelearn-backups` (through the root admin
+command below) in the monthly ops check: the bucket quota is a hard stop, and once it is full every upload fails (the nightly
+unit fails and the dashboard "Immutable copy" line turns red) while locked objects cannot be deleted to make room.
+
+## Storage tiers (SRS M09-01, M09-02, decision D44)
+
+| Tier | What lives there | Retention | Who can delete |
+|---|---|---|---|
+| **Hot** | PostgreSQL `pgdata` and the `uploads` volume on the local array (live PII, grades, coursework; on-prem per M07-03) | live data | the application (erasure anonymises rows, M07-04) |
+| **Warm** | MinIO bucket `securelearn-backups` (on-prem, single node, internal `storage` network only, no published port, console off, TLS with the internal CA). Each nightly dump, globals file and uploads tar and each weekly base backup, with `.sha256` and `.sig`. **Object Lock COMPLIANCE, 30 days**, lifecycle expiry after 35 days | 30 days locked, expired at 35 | **nobody** inside the 30 days: not the backup writer (no delete, no retention change), and not the MinIO root credential (COMPLIANCE mode) |
+| **Cold** | the rotated offline drive (weekly, locked room) and the off-site rsync copy | 35 days (`prune.sh`) | backup operators (physical custody) |
+| **Cloud / static** | lecture video is embedded from YouTube or Vimeo (cloud-hosted, allow-listed); the SPA assets are served `immutable` and cached at Cloudflare's edge. **No PII and no backup goes to a public cloud** (M07-03) | per provider | provider |
+
+What the warm tier does **not** do: it is WORM enforced by the MinIO API on the same host. Host root can still delete the
+volume or change the clock, so the offline drive is the last line against ransomware (production: put MinIO on a separate
+storage node with separate admin credentials; the compose service moves unchanged). WAL segments are not copied to the warm tier, so the immutable copy has
+RPO 24 hours (nightly). Point-in-time recovery (RPO 5 minutes) uses the local, offline and off-site copies. A holder of the
+backup-writer key can write a **new version** of an existing object name (versioning is on), which hides the old version
+from a plain `get` but cannot remove it: list the versions with `deploy/backup/fetch-warm.sh --list dumps/<file>` and restore an
+older one with `deploy/backup/fetch-warm.sh --version-id <uuid> dumps/<file> /srv/restore` if the latest looks wrong (the version
+id applies to the dump only; `restore.sh` still checks the signature, which fails for a shadowed or substituted file).
+**Quota (`WARM_QUOTA`, default 20GiB):** objects are locked for 30 days, so the quota must hold at least 30 nightly sets plus the
+weekly base backups, and nothing can be deleted early. Measure one night's set (`ls -l` of the nine files), multiply by 35 and add
+headroom, but never set the quota above **25% of the free space on the Docker disk** (the hard quota stops MinIO from filling
+the disk that also holds `pgdata`). Change it by exporting `WARM_QUOTA` and re-running `minio-init`.
+
+### Install the warm tier
+
+```sh
+sh deploy/scripts/init-secrets.sh            # adds the four minio_* secrets and the minio leaf certificate if missing
+LIVE="-f docker-compose.yml -f deploy/compose/prod.yml -f deploy/compose/mailcatcher.yml --profile waf --profile edge --profile storage"
+docker compose $LIVE up -d --no-deps --build minio       # nothing else is recreated
+docker compose $LIVE up -d --no-deps minio-init          # one-shot: exits 0 after printing "minio-init OK"
+docker compose $LIVE --profile backup pull mc-backup     # the digest-pinned client image, once (the backup run must not pull)
+grep -q '^WARM_TIER=' /etc/securelearn/backup.env && sed -i 's/^WARM_TIER=.*/WARM_TIER=1/' /etc/securelearn/backup.env \
+  || echo 'WARM_TIER=1' >> /etc/securelearn/backup.env
+```
+
+`minio-init` is idempotent. It creates the bucket with `--with-lock`, sets default retention COMPLIANCE 30 days (and fails if
+an existing bucket has no lock), imports the lifecycle, sets the quota and (re)creates the least-privilege user
+`securelearn-backup-writer` (`deploy/minio/backup-writer-policy.json`). Copy `./secrets` to the offline drive after it has
+generated the new secrets.
+
+Each nightly run then uploads nine objects and `mc-transfer.sh` requires every object to report COMPLIANCE with a retain-until
+at least 29 days ahead (exit 3 otherwise, which also catches a root user who shortened the bucket default). A warm-tier failure
+never hides a good local dump: the dump is recorded `ok`, the unit fails visibly, and the dashboard line "Immutable copy (MinIO,
+object lock)" shows FAILED or STALE (`warm_copy` event, same 26 h threshold as the dump).
+
+### Verify WORM (after install, and when the tier changes)
+
+Run as `mc` with `MC_HOST_warm` (root) and `MC_HOST_wr` (backup writer) set inside the `minio-init` container (see Root admin commands below)
+(never printing the values). Expected results (recorded with real output in `docs/evidence/2026-12-05-minio-object-lock.md`):
+
+| Proof | Command | Expected |
+|---|---|---|
+| 1 | writer: `mc rm wr/securelearn-backups/<obj>` | Access Denied |
+| 2 | root: `mc rm --version-id <id> warm/securelearn-backups/<obj>` (also with `--bypass`) | `is WORM protected and cannot be overwritten` |
+| 3 | root: `mc retention set --version-id <id> compliance 1d ...` and `mc retention clear --version-id <id> ...` | `Object is WORM protected` |
+| 4 | root: `mc rb --force warm/securelearn-backups` | refused (`WORM protected`) |
+| 5 | writer: `mc admin user list wr` | Access Denied |
+| 6 | writer: `mc cp` of an existing name | a new version appears and the old version is still listed (`mc ls --versions`) |
+
+Also `mc retention info --json warm/securelearn-backups/<obj>` on each of the nine objects: `"mode":"COMPLIANCE"` and `until`
+about 30 days ahead; `mc retention info --default warm/securelearn-backups` reports COMPLIANCE 30 days.
+
+### Root admin commands (rehearse first)
+
+The root credential is mounted only into `minio` and `minio-init`, so use `minio-init`'s mounts with a shell entrypoint and build
+`MC_HOST_` inside the container (nothing is printed or put on the host command line):
+
+```sh
+docker compose $LIVE run --rm -T --no-deps --entrypoint sh minio-init -c '
+  MC_HOST_warm="https://$(cat /run/secrets/minio_root_user):$(cat /run/secrets/minio_root_password)@minio:9000"; export MC_HOST_warm
+  MC_HOST_wr="https://$(cat /run/secrets/minio_backup_access_key):$(cat /run/secrets/minio_backup_secret_key)@minio:9000"; export MC_HOST_wr
+  mc --config-dir /tmp/mc --quiet --no-color retention info --default warm/securelearn-backups
+  mc --config-dir /tmp/mc --quiet --no-color du warm/securelearn-backups'
+```
+
+Replace the last two `mc` lines with the command you need (`wr` is the backup writer, `warm` is root). **Rehearse any root
+change, and every root or writer credential rotation, on `securelearn-loadtest` first** (`deploy/compose/loadtest-minio.yml`).
+
+### Restore from the warm tier
+
+Use this when the local disk, the offline drive and the off-site copy are all unusable (or to prove the warm tier works).
+On the restore host, with the stack's `storage` profile running and the private backup key available:
+
+```sh
+mkdir -p /srv/restore
+deploy/backup/fetch-warm.sh dumps/securelearn-<ts>.dump.gpg /srv/restore    # downloads the dump, .sig and .sha256, then sha256sum -c
+deploy/backup/restore.sh /srv/restore/securelearn-<ts>.dump.gpg             # signature, AES256 check, scratch restore, verification
+```
+
+Fetch `dumps/uploads-<ts>.tar.gpg` and `dumps/globals-<ts>.sql.gpg` the same way (same night as the dump). `fetch-warm.sh`
+needs only the backup-writer secrets; the signature is verified by `restore.sh` exactly as for a local copy. Time the drill
+against RTO 4 hours and record it in the restore-test log.
+
+### Restore replays erasures (mandatory before reopening, D45)
+
+Backups hold data that was later erased (they expire after 35 days, WORM lock 30 days). After **any** restore, before the system
+is reopened to users, complete this checklist:
+
+- [ ] Note the timestamp of the backup that was restored (the `<ts>` in the file name).
+- [ ] List every `user.erase` and `privacy.retention.anonymise` audit event dated after that timestamp. Source, in order of
+      preference: the damaged database if it is readable, the security log or SIEM export, the off-site audit export.
+- [ ] Re-apply each one in the restored database. `privacy.retention.anonymise` events: run `manage.py apply_retention` (it is
+      idempotent and re-selects every user past the retention period). `user.erase` events (`object_id` = the user id): in
+      `manage.py shell` run `from apps.privacy.services import anonymise_user; anonymise_user(User.objects.get(pk=<object_id>))`
+      for each id, then confirm that the number of anonymised users equals the number of events.
+- [ ] Record who did it, the event count and the date in the restore log. Do not reopen until this is ticked.
 
 ## Restore test (every term, and after any change to the backup tooling)
 
@@ -124,7 +235,7 @@ else has to be mapped. Test this once per term with the database restore test, t
    as `lms_migrate`, the same as in the restore test.
 4. Run `docker compose up -d migrate pgaudit-grants` (re-applies grants and pgAudit object auditing), then
    `docker compose exec backend python manage.py verify_audit_chain`.
-5. Start the application, run the smoke test, record the data-loss window, and notify the Data Protection Officer if
+5. Complete the **erasure replay checklist** above (D45), then start the application, run the smoke test, record the data-loss window, and notify the Data Protection Officer if
    personal data was lost or exposed (72-hour clock, see incident response).
 
 ## Point-in-time recovery (e.g. a bad migration or malicious delete at 14:05)

@@ -95,6 +95,13 @@ if [ "$MODE" = check ]; then
   exit "$rc"
 fi
 
+# ca.key without ca.crt: a half-deleted CA. Creating a new CA here would orphan the old key and silently change the
+# trust root, so refuse before touching anything.
+if [ -s "$dir/ca.key" ] && [ ! -s "$dir/ca.crt" ]; then
+  echo "gen-internal-certs.sh: $dir/ca.key exists but ca.crt is missing; restore ca.crt (or remove ca.key on purpose) first" >&2
+  exit 1
+fi
+
 mkdir -p "$dir"; chmod 700 "$S" "$S/tls" "$dir" 2>/dev/null || true
 umask 077
 

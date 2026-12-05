@@ -13,7 +13,10 @@ gpg --list-packets "$out.tmp" >/dev/null 2>&1 || { rm -f "$out.tmp"; log "ERROR 
 mv "$out.tmp" "$out"
 (cd "$(dirname "$out")" && sha256sum "$(basename "$out")" > "$(basename "$out").sha256")
 replicate "$out" "$out.sha256"
+warm_rc=0
+replicate_warm "$out" "$out.sha256" || warm_rc=$?   # D44: a warm failure fails the unit but never hides the local backup
 "$(dirname "$0")/prune.sh"
 ok=1
 record_backup base ok "$(awk '{print $1}' "$out.sha256")"
 log "base backup OK: $(basename "$out")"
+exit "$warm_rc"

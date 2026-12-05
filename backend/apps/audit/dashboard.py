@@ -92,7 +92,7 @@ def _uploads() -> dict:
 
 def _backup_status(kind: str, now, max_age: datetime.timedelta) -> dict:
     ok_action, failed_action = f"backup.{kind}.ok", f"backup.{kind}.failed"
-    rows = _audit().filter(action__in=(ok_action, failed_action))
+    rows = _audit().filter(action__in=(ok_action, failed_action), actor_role="SERVICE:backup")
     latest = rows.order_by("-ts", "-id").first()
     last_ok = rows.filter(action=ok_action).order_by("-ts", "-id").first()
     last_ok_at = last_ok.ts if last_ok else None
@@ -117,5 +117,6 @@ def build(hours: int) -> dict:
         "token_events": _token_events(now - window),
         "uploads": _uploads(),
         "backups": {"dump": _backup_status("dump", now, DUMP_MAX_AGE),
-                    "restore_test": _backup_status("restore_test", now, RESTORE_TEST_MAX_AGE)},
+                    "restore_test": _backup_status("restore_test", now, RESTORE_TEST_MAX_AGE),
+                    "warm_copy": _backup_status("warm_copy", now, DUMP_MAX_AGE)},
     }

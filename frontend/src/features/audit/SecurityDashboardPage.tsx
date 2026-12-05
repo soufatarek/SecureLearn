@@ -23,7 +23,7 @@ export interface SecurityDashboard {
   rbac_denials: { total: number; top_actions: { action: string; count: number }[] }
   token_events: { refresh_reuse: number; device_drift: number; tokens_rejected: number }
   uploads: { pending: number; clean: number; infected: number }
-  backups: { dump: BackupStatus; restore_test: BackupStatus }
+  backups: { dump: BackupStatus; restore_test: BackupStatus; warm_copy: BackupStatus }
 }
 
 const WINDOWS = [
@@ -160,6 +160,7 @@ export function SecurityDashboardPage() {
             <div className="space-y-2">
               <BackupLine label="Nightly dump" status={d.backups.dump} />
               <BackupLine label="Restore test" status={d.backups.restore_test} />
+              <BackupLine label="Immutable copy (MinIO, object lock)" status={d.backups.warm_copy} />
             </div>
           </Card>
         </div>

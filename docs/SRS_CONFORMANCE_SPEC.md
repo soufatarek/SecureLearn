@@ -1897,7 +1897,7 @@ used with Trivy and record the result.
   inherits `/data` ownership on first use, the same trick as the backend uploads volume.) Builder check:
   `docker run --rm --entrypoint sh securelearn-minio:local -c 'command -v minio curl'`.
 * `deploy/minio/backup-writer-policy.json` (new):
-  `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:ListBucket","s3:GetBucketLocation","s3:GetBucketObjectLockConfiguration"],"Resource":["arn:aws:s3:::securelearn-backups"]},{"Effect":"Allow","Action":["s3:PutObject","s3:GetObject","s3:GetObjectRetention"],"Resource":["arn:aws:s3:::securelearn-backups/*"]}]}`.
+  `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:ListBucket","s3:ListBucketVersions","s3:GetBucketLocation","s3:GetBucketObjectLockConfiguration"],"Resource":["arn:aws:s3:::securelearn-backups"]},{"Effect":"Allow","Action":["s3:PutObject","s3:GetObject","s3:GetObjectVersion","s3:GetObjectRetention"],"Resource":["arn:aws:s3:::securelearn-backups/*"]}]}`.
   No delete, no `PutObjectRetention`, no `PutObjectLegalHold`, no `BypassGovernanceRetention`, no admin.
 * `deploy/minio/lifecycle.json` (new):
   `{"Rules":[{"ID":"expire-after-35d","Status":"Enabled","Filter":{"Prefix":""},"Expiration":{"Days":35},"NoncurrentVersionExpiration":{"NoncurrentDays":1}}]}`.
@@ -1909,16 +1909,16 @@ used with Trivy and record the result.
   4. `$MC retention set --default COMPLIANCE 30d warm/securelearn-backups`, then confirm that `$MC retention info --default
      warm/securelearn-backups` reports COMPLIANCE and 30 days. If the bucket exists without lock, the set fails and init exits non-zero.
   5. `$MC ilm import warm/securelearn-backups < /init/lifecycle.json` (it replaces the whole configuration, so it is idempotent).
-  6. `$MC quota set warm/securelearn-backups --size "${WARM_QUOTA:-200GiB}"`.
+  6. `$MC quota set warm/securelearn-backups --size "${WARM_QUOTA:-20GiB}"`. (default 20 GiB; at most 25% of free space on the Docker disk)
   7. `$MC admin policy create warm securelearn-backup-writer /init/backup-writer-policy.json`;
-     `$MC admin user add warm "$(cat /run/secrets/minio_backup_access_key)" "$(cat /run/secrets/minio_backup_secret_key)"`;
+     add the user with the keys piped on stdin, so no secret is on a command line: `printf '%s\n%s\n' "$AK" "$SK" | $MC admin user add warm` (mc prompts for access key then secret key);
      attach the policy unless `$MC admin user info warm <ak> --json` already lists it.
   8. Print `minio-init OK` (bucket name, mode and days only).
   Verify the exact `mc` sub-command syntax against the pinned `mc --help` (flags moved between mc releases); the
   resulting state above is what is required.
 * `deploy/backup/mc-transfer.sh` (new, runs in `mc-backup` as uid 0 with no capabilities):
   `put REL...` / `get REL...`. Every `REL` must match `^(dumps|base)/[A-Za-z0-9._-]+$` and must not contain `..`, else exit 2.
-  Set up `MC_HOST_warm` from `minio_backup_access_key` and `minio_backup_secret_key`. `put`: `mc cp /backup/REL warm/securelearn-backups/REL`,
+  `get [--version-id ID] REL`: copy `REL` (that version, UUID only) and the latest `REL.sig` and `REL.sha256` to `/restore/`; `versions REL` lists versions. `put` first refuses (exit 3) unless the bucket default is COMPLIANCE for at least 30 days. Paths are checked with `case` patterns.
   then require that `mc retention info --json warm/securelearn-backups/REL` reports COMPLIANCE (exit 3 if not).
   `get`: copy `REL`, `REL.sig` and `REL.sha256` to `/restore/`.
 * `deploy/backup/common.sh`: add

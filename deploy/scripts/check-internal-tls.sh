@@ -168,7 +168,7 @@ STUB="${NET}-stub"; NGX="${NET}-nginx"
 cleanup_csp() { docker rm -f "$STUB" "$NGX" >/dev/null 2>&1; docker network rm "$NET" >/dev/null 2>&1; }
 NGINX_IMAGE="$(docker inspect -f '{{.Config.Image}}' "$NGINX")"
 cleanup_csp
-if docker network create "$NET" >/dev/null 2>&1; then
+if docker network create --internal "$NET" >/dev/null 2>&1; then
   docker run -d --name "$STUB" --network "$NET" --network-alias backend --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     -v "$HERE/$CERTDIR/ca.crt:/c/ca.crt:ro" -v "$HERE/$CERTDIR/backend.crt:/c/leaf.crt:ro" -v "$HERE/$CERTDIR/backend.key:/c/leaf.key:ro" \
     --entrypoint python "$IMAGE" -c '
