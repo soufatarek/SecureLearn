@@ -4,7 +4,7 @@
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['user_profiles','mfa_factors','sessions','password_resets',
+  FOREACH t IN ARRAY ARRAY['user_profiles','mfa_factors','sessions','refresh_tokens','password_resets',
                            'questions','grades','grade_history','audit_logs','data_subject_requests',
                            'submissions','quiz_attempts','messages','user_roles']
   LOOP

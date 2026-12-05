@@ -18,7 +18,7 @@ def run(email, **flags):
 
 def _session(user):
     return UserSession.objects.create(
-        user=user, refresh_token_hash="h" * 64, expires_at=timezone.now() + timezone.timedelta(hours=1))
+        user=user, session_key_hash="h" * 64, expires_at=timezone.now() + timezone.timedelta(hours=1))
 
 
 def test_reset_mfa_deletes_factors_clears_flag_revokes_sessions_and_audits(world, caplog):

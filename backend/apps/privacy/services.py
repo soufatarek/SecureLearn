@@ -8,6 +8,7 @@ only for the subject's own export and are never logged.
 from __future__ import annotations
 
 import datetime
+import logging
 import uuid
 
 from django.conf import settings
@@ -18,7 +19,7 @@ from rest_framework.exceptions import PermissionDenied
 
 from apps.academics.models import (CourseOffering, Department, Enrolment, EnrolmentStatus, Faculty,
                                    RoleInCourse, Term)
-from apps.accounts.models import Consent, MfaFactor, User, UserProfile, UserSession, UserStatus
+from apps.accounts.models import Consent, MfaFactor, RefreshToken, RevokeReason, User, UserProfile, UserSession, UserStatus
 from apps.accounts.services.sessions import revoke_user_sessions
 from apps.assessment.models import Grade, GradeStatus, QuizAttempt, Submission
 from apps.audit.services import Outcome, record
@@ -28,6 +29,8 @@ from apps.rbac.models import UserRole
 from apps.rbac.services import revoke_grant
 
 from .models import DataSubjectRequest, DsrStatus, DsrType
+
+logger = logging.getLogger("securelearn.privacy")
 
 MAX_OPEN_DSR = 3
 OPEN_STATUSES = (DsrStatus.OPEN, DsrStatus.IN_PROGRESS)
@@ -72,7 +75,9 @@ def anonymise_user(user: User) -> None:
     user.mfa_enabled = False
     user.set_unusable_password()
     user.save()
-    revoke_user_sessions(user)
+    revoke_user_sessions(user, reason=RevokeReason.ERASURE)
+    # Network and browser fingerprints of the person are personal data: drop them from the kept rows.
+    UserSession.objects.filter(user=user).update(ip=None, ua_family="", device_hash="")
 
 
 def _is_last_sysadmin(user: User) -> bool:
@@ -174,6 +179,11 @@ def apply_retention(years: int | None = None, max_per_run: int | None = None) ->
     """Anonymise every retention candidate (identity removed, academic records kept); returns the count."""
     years, cutoff = _cutoff(years)
     cap = settings.RETENTION_MAX_PER_RUN if max_per_run is None else max_per_run
+    # Refresh-token rows are only needed while their family can still be used (plus a day for forensics).
+    pruned = RefreshToken.objects.filter(
+        session__expires_at__lt=timezone.now() - datetime.timedelta(days=1)).delete()[0]
+    if pruned:
+        logger.info("retention pruned expired refresh tokens", extra={"count": pruned})
     if not Term.objects.filter(end_date__gte=_years_before(timezone.localdate(), 1)).exists():
         _abort("No term ended within the last year: clock or data problem, nothing anonymised.")
     ids = list(_graduates(cutoff).filter(status=UserStatus.ACTIVE).values_list("pk", flat=True))
@@ -245,7 +255,8 @@ def build_export(user: User) -> dict:
             .order_by("created_at", "id")
         ],
         "sessions": [
-            {"id": str(s.pk), "ip": s.ip, "created_at": s.created_at.isoformat(),
+            {"id": str(s.pk), "ip": s.ip, "ua_family": s.ua_family, "created_at": s.created_at.isoformat(),
+             "last_refreshed_at": s.last_refreshed_at.isoformat() if s.last_refreshed_at else None,
              "expires_at": s.expires_at.isoformat(), "revoked": s.revoked_at is not None}
             for s in UserSession.objects.filter(user=user).order_by("created_at", "id")
         ],

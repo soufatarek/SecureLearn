@@ -49,6 +49,18 @@ template {
   # Rotation: add the new "kidN:base64" to the KV entry, then `manage.py rotate_field_keys`.
 }
 template {
+  source      = "/vault/config/templates/jwt_signing_key.ctmpl"
+  destination = "/vault/rendered/jwt_signing_key"
+  perms       = "0440"
+}
+template {
+  source      = "/vault/config/templates/jwt_previous_public_keys.ctmpl"
+  destination = "/vault/rendered/jwt_previous_public_keys"
+  perms       = "0440"
+  # Rotation: put the old PUBLIC key into secret/securelearn/jwt (field previous_public_keys) until
+  # the longest access-token lifetime (15 min) has passed, then remove it.
+}
+template {
   source      = "/vault/config/templates/turnstile_secret_key.ctmpl"
   destination = "/vault/rendered/turnstile_secret_key"
   perms       = "0440"

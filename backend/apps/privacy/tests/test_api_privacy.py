@@ -120,8 +120,10 @@ def test_data_export_contains_only_own_data_and_no_secrets(world, client_for):
     assert res.data["profile"]["national_id"] == "29801011234567"
     text = str(res.data)
     assert "OTHERID" not in text and world.student_other.email not in text
-    assert "answer_key" not in text and "refresh_token_hash" not in text and "password" not in text
+    assert "answer_key" not in text and "session_key_hash" not in text and "password" not in text
     assert AuditLog.objects.filter(action="data.export", actor=world.student).exists()
+    assert res.data["sessions"] and {"ua_family", "last_refreshed_at"} <= set(res.data["sessions"][0])
+    assert "device_hash" not in text
 
 
 def test_data_export_is_not_available_by_get(world, client_for):

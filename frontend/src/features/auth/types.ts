@@ -17,7 +17,9 @@ export interface MfaFactor {
 export interface SessionInfo {
   id: string
   ip: string | null
+  ua_family: string
   created_at: string
+  last_refreshed_at: string | null
   expires_at: string
   current: boolean
 }

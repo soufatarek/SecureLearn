@@ -79,7 +79,7 @@ class SessionSerializer(StrictModelSerializer):
 
     class Meta:
         model = UserSession
-        fields = ["id", "ip", "created_at", "expires_at", "current"]
+        fields = ["id", "ip", "ua_family", "created_at", "last_refreshed_at", "expires_at", "current"]
         read_only_fields = fields
 
     def get_current(self, obj) -> bool:

@@ -153,6 +153,20 @@ SESSION_COOKIE_SAMESITE = "Strict"
 SESSION_COOKIE_SECURE = True
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 
+# --- Access JWT + rotating refresh cookie (D32, D33) --------------------------
+JWT_SIGNING_KEY = get_secret("JWT_SIGNING_KEY")  # PEM, Ed25519 private key (PKCS#8); prod.py makes it required
+JWT_PREVIOUS_PUBLIC_KEYS = get_secret("JWT_PREVIOUS_PUBLIC_KEYS", "")  # optional PEM bundle (key rotation)
+JWT_ISSUER = (os.environ.get("JWT_ISSUER") or os.environ.get("FRONTEND_ORIGIN", "https://localhost:8443")).rstrip("/")
+JWT_AUDIENCE = "securelearn-api"
+JWT_ACCESS_TTL_SECONDS = int(os.environ.get("JWT_ACCESS_TTL_SECONDS", "600"))
+JWT_LEEWAY_SECONDS = 10
+REFRESH_COOKIE_NAME = "__Host-refresh_token"
+REFRESH_COOKIE_SECURE = True
+REFRESH_REUSE_GRACE_SECONDS = 30  # a rotated token presented again within this window is a benign retry (D32)
+JWT_DENY_AFTER_COMMIT = True  # test.py turns this off: the test transaction never commits
+DEVICE_BINDING_IPV4_PREFIX = 24
+DEVICE_BINDING_IPV6_PREFIX = 56
+
 CSRF_COOKIE_NAME = "sl_csrf"
 CSRF_COOKIE_HTTPONLY = True  # SPA fetches the token from GET /api/v1/csrf/ and keeps it in memory
 CSRF_COOKIE_SAMESITE = "Strict"
@@ -190,6 +204,8 @@ LOGIN_BACKOFF_MAX_SECONDS = 900
 LOGIN_IP_FAILURE_THRESHOLD = int(os.environ.get("LOGIN_IP_FAILURE_THRESHOLD", "50"))
 RESET_REQUESTS_PER_WINDOW = 5  # per account and per IP+account pair
 RESET_IP_REQUESTS_PER_WINDOW = int(os.environ.get("RESET_IP_REQUESTS_PER_WINDOW", "50"))
+REFRESH_FAILURE_THRESHOLD = 5  # invalid refresh cookies per session family and per IP+family pair
+REFRESH_IP_FAILURE_THRESHOLD = int(os.environ.get("REFRESH_IP_FAILURE_THRESHOLD", "50"))  # IP-only, threshold-only
 RESET_CONFIRM_FAILURE_THRESHOLD = 5  # invalid/expired tokens per IP
 PASSWORD_RESET_TTL_SECONDS = 15 * 60
 MFA_PREAUTH_TTL_SECONDS = 5 * 60  # password passed, second factor pending
@@ -256,7 +272,7 @@ DATA_UPLOAD_MAX_NUMBER_FIELDS = 1000
 
 # --- DRF ----------------------------------------------------------------------
 REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": ["apps.core.authentication.StrictSessionAuthentication"],
+    "DEFAULT_AUTHENTICATION_CLASSES": ["apps.core.authentication.SessionBoundJWTAuthentication"],
     "DEFAULT_PERMISSION_CLASSES": ["apps.rbac.permissions.ScopedPermission"],  # deny by default
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
@@ -270,6 +286,7 @@ REST_FRAMEWORK = {
         "user": "100/min",
         "auth": "10/min",  # login, MFA verify, password reset (throttle_scope = "auth")
         "export": "10/hour",  # report/data exports
+        "refresh": "30/min",  # POST /auth/refresh/ (RefreshRateThrottle)
         "message": "20/min",  # private messages and forum posts (throttle_scope = "message")
     },
     "DEFAULT_PAGINATION_CLASS": "apps.core.pagination.DefaultPagination",

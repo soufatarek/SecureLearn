@@ -100,9 +100,8 @@ def test_csrf_origin_present_no_referer_passes(csrf_client):
 
 def test_csrf_origin_null_rejected(csrf_client):
     r = _csrf_post(csrf_client, HTTP_ORIGIN="null")
-    # DRF's CSRF enforcement (StrictSessionAuthentication) answers with the generic permission code;
-    # "csrf_failed" is the code of Django's middleware failure view (non-DRF paths).
-    assert r.status_code == 403 and r.json()["error"]["code"] in {"csrf_failed", "permission_denied"}
+    # SessionBoundJWTAuthentication raises CsrfFailed, so API and middleware failures share one code.
+    assert r.status_code == 403 and r.json()["error"]["code"] == "csrf_failed"
 
 
 # --------------------------------------------------------------------------- limiter unit (D30)

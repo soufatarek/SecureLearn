@@ -4,6 +4,8 @@ import os
 import re
 from urllib.parse import urlsplit
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from django.core.exceptions import ImproperlyConfigured
 
 from apps.core.secrets import env_bool, get_secret
@@ -15,6 +17,9 @@ from .base import (
     DB_HOST,
     FIELD_ENCRYPTION_KEYS,
     FRONTEND_ORIGIN,
+    JWT_ACCESS_TTL_SECONDS,
+    JWT_PREVIOUS_PUBLIC_KEYS,
+    JWT_SIGNING_KEY,
     REDIS_HOST,
     TRUSTED_PROXY_IPS,
     TURNSTILE_ALLOW_TEST_CONFIG,
@@ -89,3 +94,29 @@ CSRF_COOKIE_NAME = "__Host-sl_csrf"
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 SECURE_SSL_REDIRECT = True
+
+# Access-token signing key (D32): required, and it must be an Ed25519 private key. The key is never logged.
+if not JWT_SIGNING_KEY:
+    raise ImproperlyConfigured("JWT_SIGNING_KEY must be set in production")
+try:
+    _jwt_key = serialization.load_pem_private_key(JWT_SIGNING_KEY.encode("ascii"), password=None)
+except (ValueError, TypeError, UnicodeEncodeError):
+    raise ImproperlyConfigured("JWT_SIGNING_KEY must be a PEM-encoded PKCS#8 Ed25519 private key") from None
+if not isinstance(_jwt_key, Ed25519PrivateKey):
+    raise ImproperlyConfigured("JWT_SIGNING_KEY must be an Ed25519 private key")
+del _jwt_key
+# Rotation bundle: every PEM block must load as an Ed25519 public key, and nothing else may be in it.
+_prev_blocks = re.findall(r"-----BEGIN [A-Z ]+-----.*?-----END [A-Z ]+-----", JWT_PREVIOUS_PUBLIC_KEYS or "", re.S)
+if re.sub(r"-----BEGIN [A-Z ]+-----.*?-----END [A-Z ]+-----", "", JWT_PREVIOUS_PUBLIC_KEYS or "", flags=re.S).strip():
+    raise ImproperlyConfigured("JWT_PREVIOUS_PUBLIC_KEYS must contain only PEM public keys")
+for _block in _prev_blocks:
+    try:
+        _public = serialization.load_pem_public_key(_block.encode("ascii"))
+    except (ValueError, TypeError, UnicodeEncodeError):
+        raise ImproperlyConfigured("JWT_PREVIOUS_PUBLIC_KEYS holds a block that is not a PEM public key") from None
+    if not isinstance(_public, Ed25519PublicKey):
+        raise ImproperlyConfigured("JWT_PREVIOUS_PUBLIC_KEYS must hold Ed25519 public keys only")
+if not 60 <= JWT_ACCESS_TTL_SECONDS <= 900:
+    raise ImproperlyConfigured("JWT_ACCESS_TTL_SECONDS must be between 60 and 900 in production")
+REFRESH_COOKIE_NAME = "__Host-refresh_token"
+REFRESH_COOKIE_SECURE = True

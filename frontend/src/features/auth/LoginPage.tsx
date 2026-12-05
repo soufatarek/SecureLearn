@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { safeNextPath } from '@/app/access'
-import { useAuth } from '@/auth/AuthContext'
+import { takeSignOutReason, useAuth } from '@/auth/AuthContext'
 import { Button, Card, ErrorBanner, PageHeader, TextField } from '@/components/ui'
 import { api, resetCsrfToken } from '@/lib/api'
 import { errorFlag } from './forms'
@@ -17,6 +17,8 @@ export function LoginPage() {
   const [params] = useSearchParams()
   const next = safeNextPath(params.get('next'))
   const [error, setError] = useState<unknown>(null)
+  // D33: shown once when the session was ended because the browser or network changed.
+  const [drifted] = useState(() => takeSignOutReason() === 'drift')
   const [captcha, setCaptcha] = useState(false)
   const [captchaError, setCaptchaError] = useState<string | null>(null)
   const widgetBox = useRef<HTMLDivElement>(null)
@@ -94,6 +96,11 @@ export function LoginPage() {
       <PageHeader title="Sign in" />
       <Card>
         <form onSubmit={onSubmit} noValidate className="space-y-4">
+          {drifted && (
+            <p role="status" className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+              Your browser or network changed, so you were signed out for safety.
+            </p>
+          )}
           <ErrorBanner error={error} />
           <TextField
             label="Email"

@@ -21,6 +21,13 @@ gen django_secret_key 64
 if [ ! -s secrets/field_encryption_keys ]; then
   printf 'k1:%s' "$(head -c 32 /dev/urandom | base64 | tr -d '\n')" > secrets/field_encryption_keys
 fi
+# Ed25519 key that signs the short-lived access JWTs (D32). The private key never leaves /run/secrets.
+if [ ! -s secrets/jwt_signing_key ]; then
+  openssl genpkey -algorithm ed25519 -out secrets/jwt_signing_key
+  chmod 0644 secrets/jwt_signing_key   # read by the non-root app user via the bind mount; secrets/ stays 0700
+fi
+# Optional PEM bundle of previous Ed25519 PUBLIC keys (rotation). Empty by default.
+[ -e secrets/jwt_previous_public_keys ] || : > secrets/jwt_previous_public_keys
 if [ ! -s secrets/tls/origin.key ]; then
   openssl req -x509 -newkey rsa:3072 -sha256 -days 365 -nodes \
     -keyout secrets/tls/origin.key -out secrets/tls/origin.crt \

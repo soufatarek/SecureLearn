@@ -1,4 +1,4 @@
-"""Identity tables: users, user_profiles, mfa_factors, sessions, password_resets, consents.
+"""Identity tables: users, user_profiles, mfa_factors, sessions, refresh_tokens, password_resets, consents.
 
 FROZEN by the foundation: builders add views/services, not columns. Schema changes go
 through the architect (see docs/SPEC.md, "Change control").
@@ -78,7 +78,7 @@ class User(AbstractBaseUser):
         return f"User({self.pk})"  # never leak email into logs via repr
 
     @property
-    def is_active(self) -> bool:  # used by ModelBackend and StrictSessionAuthentication
+    def is_active(self) -> bool:  # used by ModelBackend and SessionBoundJWTAuthentication
         return self.status == UserStatus.ACTIVE
 
     def save(self, *args, **kwargs):
@@ -131,25 +131,71 @@ class MfaFactor(UUIDModel):
         ]
 
 
-class UserSession(UUIDModel):
-    """Server-side registry of login sessions ("see and end your sessions").
+class RevokeReason(models.TextChoices):
+    LOGOUT = "LOGOUT"
+    USER = "USER"
+    PASSWORD = "PASSWORD"
+    MFA = "MFA"
+    ADMIN = "ADMIN"
+    REFRESH_REUSE = "REFRESH_REUSE"
+    REFRESH_BINDING = "REFRESH_BINDING"
+    DEVICE_DRIFT = "DEVICE_DRIFT"
+    SUPERSEDED = "SUPERSEDED"
+    ERASURE = "ERASURE"
+    RECOVERY = "RECOVERY"
 
-    refresh_token_hash = SHA-256 hex of the Django session key (the raw key is never
-    stored here). SessionPolicyMiddleware rejects any session whose row is missing,
-    revoked or expired, so revocation works even though session data lives in Redis.
+
+class UserSession(UUIDModel):
+    """Server-side registry of login sessions ("see and end your sessions") = the token FAMILY.
+
+    session_key_hash = SHA-256 hex of the Django session key (the raw key is never stored here).
+    SessionPolicyMiddleware rejects any session whose row is missing, revoked, expired or whose
+    device binding drifted, so revocation works even though session data lives in Redis. The access
+    JWT's ``sid`` claim is this row's id; the rotating refresh tokens hang off it (RefreshToken).
     """
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="sessions")
-    refresh_token_hash = models.CharField(max_length=64, unique=True)
+    session_key_hash = models.CharField(max_length=64, unique=True)
+    device_hash = models.CharField(max_length=64, blank=True, default="")  # HMAC, never output (D33)
+    ua_family = models.CharField(max_length=64, blank=True, default="")
     ip = models.GenericIPAddressField(null=True, blank=True)
     expires_at = models.DateTimeField()
+    last_refreshed_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
+    revoke_reason = models.CharField(max_length=32, blank=True, default="")
 
     rbac = ScopePaths(owner=("user_id",))
 
     class Meta:
         db_table = "sessions"
         indexes = [models.Index(fields=["user", "revoked_at"], name="sessions_user_active_idx")]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(revoke_reason="") | models.Q(revoke_reason__in=[c.value for c in RevokeReason]),
+                name="sessions_revoke_reason_valid",
+            ),
+        ]
+
+
+class RefreshToken(UUIDModel):
+    """One refresh token of a family. Only the SHA-256 of the cookie value is stored.
+
+    used_at is set when the token is rotated (NULL = the current token); presenting a used one
+    again is reuse and revokes the whole family."""
+
+    session = models.ForeignKey(UserSession, on_delete=models.CASCADE, related_name="refresh_tokens")
+    token_hash = models.CharField(max_length=64, unique=True)
+    generation = models.PositiveIntegerField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    access_jti = models.CharField(max_length=32)
+    access_expires_at = models.DateTimeField()
+
+    rbac = ScopePaths(owner=("session__user_id",))
+
+    class Meta:
+        db_table = "refresh_tokens"
+        constraints = [models.UniqueConstraint(fields=["session", "generation"], name="refresh_tokens_one_per_generation")]
+        indexes = [models.Index(fields=["session", "used_at"], name="refresh_session_used_idx")]
 
 
 class PasswordReset(UUIDModel):

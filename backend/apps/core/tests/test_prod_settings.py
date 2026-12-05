@@ -15,6 +15,15 @@ _CLEARED = ("TURNSTILE_SECRET_KEY", "TURNSTILE_SECRET_KEY_FILE", "TURNSTILE_DISA
             "TURNSTILE_EXPECTED_HOSTNAMES", "TURNSTILE_ALLOW_TEST_CONFIG", "VAULT_ADDR", "TRUSTED_PROXY_IPS",
             "WEBAUTHN_RP_ID", "FRONTEND_ORIGIN", "ALLOW_LOCALHOST_ORIGIN")
 _HOSTNAMES = {"TURNSTILE_EXPECTED_HOSTNAMES": "lms.example.org"}
+def _ed25519_pem() -> str:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    return Ed25519PrivateKey.generate().private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode("ascii")
+
+
+_JWT_KEY = _ed25519_pem()
 _TEST_SECRETS = ["1x0000000000000000000000000000000AA", "2x0000000000000000000000000000000AA",
                  "3x0000000000000000000000000000000AA"]
 
@@ -32,6 +41,7 @@ def _import_prod(tmp_path, code=None, **overrides) -> subprocess.CompletedProces
         "TRUSTED_PROXY_IPS": "172.31.251.4",
         "WEBAUTHN_RP_ID": "lms.example.org",
         "FRONTEND_ORIGIN": "https://lms.example.org",
+        "JWT_SIGNING_KEY": _JWT_KEY,
         **overrides,
     })
     env = {k: v for k, v in env.items() if v is not None}
@@ -213,3 +223,77 @@ def test_valid_origin_is_canonicalised(tmp_path):
 def test_ip_literals_refused_even_with_local_flag(tmp_path, rp_id, origin):
     result = _import_prod(tmp_path, WEBAUTHN_RP_ID=rp_id, FRONTEND_ORIGIN=origin, ALLOW_LOCALHOST_ORIGIN="true", **_WA)
     assert result.returncode != 0
+
+
+def _rsa_pem() -> str:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode("ascii")
+
+
+_BASE = {"TURNSTILE_SECRET_KEY": "0x-test-secret", **_HOSTNAMES}
+
+
+def test_prod_requires_jwt_signing_key(tmp_path):
+    result = _import_prod(tmp_path, JWT_SIGNING_KEY=None, **_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "JWT_SIGNING_KEY" in result.stderr
+
+
+def test_prod_rejects_non_ed25519_signing_key(tmp_path):
+    result = _import_prod(tmp_path, JWT_SIGNING_KEY=_rsa_pem(), **_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "Ed25519" in result.stderr
+
+
+def test_prod_rejects_garbage_signing_key_without_echoing_it(tmp_path):
+    result = _import_prod(tmp_path, JWT_SIGNING_KEY="not-a-pem-SECRETMARKER", **_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "SECRETMARKER" not in result.stderr
+
+
+@pytest.mark.parametrize("ttl", ["1200", "30"])
+def test_prod_rejects_access_ttl_outside_60_to_900(tmp_path, ttl):
+    result = _import_prod(tmp_path, JWT_ACCESS_TTL_SECONDS=ttl, **_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "JWT_ACCESS_TTL_SECONDS" in result.stderr
+
+
+def test_prod_keeps_the_host_prefixed_refresh_cookie(tmp_path):
+    result = _import_prod(tmp_path, "import config.settings.prod as p; print(p.REFRESH_COOKIE_NAME, p.REFRESH_COOKIE_SECURE)",
+                          **_BASE)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "__Host-refresh_token True"
+
+
+def _pub_pem(key) -> str:
+    from cryptography.hazmat.primitives import serialization
+
+    return key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode("ascii")
+
+
+def test_prod_accepts_valid_previous_public_keys(tmp_path):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    bundle = _pub_pem(Ed25519PrivateKey.generate()) + _pub_pem(Ed25519PrivateKey.generate())
+    result = _import_prod(tmp_path, JWT_PREVIOUS_PUBLIC_KEYS=bundle, **_BASE)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("kind", ["rsa", "garbage", "private", "trailing"])
+def test_prod_rejects_bad_previous_public_keys(tmp_path, kind):
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    good = _pub_pem(Ed25519PrivateKey.generate())
+    bundle = {
+        "rsa": _pub_pem(rsa.generate_private_key(public_exponent=65537, key_size=2048)),
+        "garbage": "-----BEGIN PUBLIC KEY-----\nnot base64!\n-----END PUBLIC KEY-----\n",
+        "private": _ed25519_pem(),
+        "trailing": good + "stray text",
+    }[kind]
+    result = _import_prod(tmp_path, JWT_PREVIOUS_PUBLIC_KEYS=bundle, **_BASE)
+    assert result.returncode != 0 and "JWT_PREVIOUS_PUBLIC_KEYS" in result.stderr

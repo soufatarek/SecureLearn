@@ -1,12 +1,13 @@
 /**
- * Session state for the SPA. FROZEN (foundation).
+ * Session state for the SPA. FROZEN (foundation); WP3 token handling approved.
  *
- * The browser never holds a token: identity comes from GET /api/v1/auth/me/ using the
- * HttpOnly session cookie. Role/permission checks here are for UX only; the API enforces
+ * Script never sees the refresh token (HttpOnly cookie). The short-lived access token is held in memory
+ * by lib/api.ts; on load the SPA silently refreshes it (so a page reload stays signed in) and then reads
+ * identity from GET /api/v1/auth/me/. Role/permission checks here are for UX only; the API enforces
  * every rule server-side.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { ApiError, api, resetCsrfToken, UNAUTHENTICATED_EVENT } from '@/lib/api'
+import { ApiError, api, clearAccessToken, refreshAccessToken, resetCsrfToken, UNAUTHENTICATED_EVENT } from '@/lib/api'
 import type { Me, RoleCode } from '@/lib/types'
 
 type Status = 'loading' | 'authenticated' | 'anonymous'
@@ -25,6 +26,15 @@ export interface AuthState {
 }
 
 const AuthContext = createContext<AuthState | null>(null)
+
+let lastSignOutReason: 'drift' | null = null
+
+/** Why the last sign-out happened, once: LoginPage shows a message for 'drift' (D33) and clears it. */
+export function takeSignOutReason(): 'drift' | null {
+  const reason = lastSignOutReason
+  lastSignOutReason = null
+  return reason
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>('loading')
@@ -53,14 +63,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await api.post('/auth/logout/')
     } finally {
+      clearAccessToken()
       resetCsrfToken()
       clear()
     }
   }, [clear])
 
   useEffect(() => {
-    refresh().catch(() => undefined)
-    const onUnauthenticated = () => clear()
+    // Silent refresh on load: the HttpOnly refresh cookie yields a new in-memory access token.
+    refreshAccessToken()
+      .then((ok) => (ok ? refresh() : clear()))
+      .catch(() => undefined)
+    const onUnauthenticated = (event: Event) => {
+      const code = (event as CustomEvent<{ code?: string }>).detail?.code
+      if (code === 'session_drift') lastSignOutReason = 'drift'
+      clear()
+    }
     window.addEventListener(UNAUTHENTICATED_EVENT, onUnauthenticated)
     return () => window.removeEventListener(UNAUTHENTICATED_EVENT, onUnauthenticated)
   }, [refresh, clear])

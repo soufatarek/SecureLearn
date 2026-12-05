@@ -483,7 +483,12 @@ function SessionsCard() {
             rowKey={(s) => s.id}
             columns={[
               { header: 'Started', cell: (s) => new Date(s.created_at).toLocaleString() },
+              { header: 'Browser', cell: (s) => s.ua_family || 'Unknown' },
               { header: 'Network address', cell: (s) => s.ip ?? 'Unknown' },
+              {
+                header: 'Last refreshed',
+                cell: (s) => (s.last_refreshed_at ? new Date(s.last_refreshed_at).toLocaleString() : 'Never'),
+              },
               { header: 'Expires', cell: (s) => new Date(s.expires_at).toLocaleString() },
               { header: 'This device', cell: (s) => (s.current ? 'Yes' : '') },
               {

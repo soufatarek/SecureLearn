@@ -17,6 +17,7 @@ from .test_api_helpers import (  # noqa: F401
     API,
     PASSWORD,
     add_totp,
+    adopt_token,
     clear_state,
     issue_enrolment_code,
     login,
@@ -207,7 +208,7 @@ def test_webauthn_login_flow(api_client, monkeypatch):
     options = opts.json()["options"]
     assert options["rpId"] == "localhost" and options["allowCredentials"][0]["id"] == cid
     monkeypatch.setattr(mfa_service, "verify_authentication_response", lambda **kw: SimpleNamespace(new_sign_count=7))
-    res = api_client.post(API + "login/mfa/webauthn/verify/", {"credential": {"id": cid}}, format="json")
+    res = adopt_token(api_client, api_client.post(API + "login/mfa/webauthn/verify/", {"credential": {"id": cid}}, format="json"))
     assert res.status_code == 200
     assert api_client.get(API + "me/").status_code == 200
     factor.refresh_from_db()

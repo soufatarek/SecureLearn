@@ -3,12 +3,20 @@
 Postgres-only tests (RLS, insert-only triggers) are skipped on SQLite.
 """
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
 from .base import *  # noqa: F401,F403
 
 DEBUG = False
 SECRET_KEY = "test-only-secret-key-not-for-production-0123456789abcdef"  # nosec - test settings only
 PASSWORD_HASHERS = ["apps.core.testing.FastArgon2PasswordHasher"]
 HIBP_ENABLED = False
+# Ephemeral Ed25519 access-token key, generated per process (the __Host- cookie name is kept: the test client ignores Secure).
+JWT_SIGNING_KEY = Ed25519PrivateKey.generate().private_bytes(
+    serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode("ascii")
+JWT_PREVIOUS_PUBLIC_KEYS = ""
+JWT_DENY_AFTER_COMMIT = False  # the wrapping test transaction never commits; one test turns it back on
 LOGIN_BACKOFF_BASE_SECONDS = 0  # exponential backoff (D30) off by default; the limiter tests turn it on
 MFA_REQUIRED_FOR_STAFF = False  # the world fixture's staff have no factors; enforcement has its own test
 SESSION_COOKIE_SECURE = False

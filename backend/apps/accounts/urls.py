@@ -11,6 +11,7 @@ urlpatterns = [
     path("login/mfa/totp/", views.LoginTotpView.as_view(), name="login-mfa-totp"),
     path("login/mfa/webauthn/options/", views.LoginWebAuthnOptionsView.as_view(), name="login-mfa-webauthn-options"),
     path("login/mfa/webauthn/verify/", views.LoginWebAuthnVerifyView.as_view(), name="login-mfa-webauthn-verify"),
+    path("refresh/", views.RefreshView.as_view(), name="refresh"),
     path("logout/", views.LogoutView.as_view(), name="logout"),
     path("me/", views.MeView.as_view(), name="me"),
     path("me/profile/", views.ProfileView.as_view(), name="me-profile"),
