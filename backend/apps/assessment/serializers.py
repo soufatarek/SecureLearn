@@ -230,7 +230,7 @@ class GradeSerializer(StrictModelSerializer):
         model = Grade
         fields = ["id", "enrolment", "student_id", "student_name", "offering_id", "course_code",
                   "assessment_type", "assessment_id", "assessment_title", "score", "rubric_scores", "status",
-                  "graded_by", "approved_by", "updated_at"]
+                  "graded_by", "approved_by", "version", "updated_at"]
         read_only_fields = fields
 
     def get_assessment_title(self, obj):
@@ -252,7 +252,7 @@ class MyGradeSerializer(StrictModelSerializer):
     class Meta:
         model = Grade
         fields = ["id", "offering_id", "course_code", "course_title", "assessment_type", "assessment_id",
-                  "assessment_title", "score", "rubric_scores", "status", "published_at"]
+                  "assessment_title", "score", "rubric_scores", "status", "version", "published_at"]
         read_only_fields = fields
 
     get_assessment_title = GradeSerializer.get_assessment_title

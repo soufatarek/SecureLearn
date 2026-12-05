@@ -982,7 +982,13 @@ class MfaRecoveryCode(UUIDModel):            # table "mfa_recovery_codes"
   3. Signature block: Transcript ID, SHA-256 (hex), Key ID, Signature (base64url, wrapped), the line
      "Verify at <FRONTEND_ORIGIN>/verify-transcript", and a QR code (segno, error level M, about 30 mm)
      encoding `f"{FRONTEND_ORIGIN}/verify-transcript#id={id}&h={sha256}"`.
-  Use only `cell`/`multi_cell`/`image`; **never** `write_html`.
+  Use only `cell`/`multi_cell`/`image`; **never** `write_html`. Long cells wrap (never truncate) so every line can be
+  compared with the verifier page. The issuer is printed, and the canonical payload is embedded with
+  `pdf.embed_file(bytes=..., basename="transcript.json")` (amendment after the WP4 security review).
+  * Key rotation: `TRANSCRIPT_PREVIOUS_PUBLIC_KEYS` (PEM bundle of retired Ed25519 public keys, validated in
+    `prod.py`, never the JWT key); `verify` looks the `kid` up across current and retired keys and
+    `public-keys/` lists all of them. Revocation by kid = removing the key from the bundle (`docs/ops/key-rotation.md`).
+  * `issued_transcripts` is guarded by a Postgres trigger: only `revoked_at` NULL to a timestamp may change; DELETE is refused.
 
 ### 4d. Ed25519-signed transcripts (records)
 
@@ -1017,7 +1023,7 @@ class IssuedTranscript(UUIDModel):           # table "issued_transcripts"
 
 | Endpoint | Access | Behaviour |
 |---|---|---|
-| `POST transcripts/verify/` | PUBLIC (`AllowAny`, reviewed exception; CSRF enforced), throttle scope `verify` = `30/hour` per IP | Body `{transcript_id: uuid, sha256: ^[0-9a-f]{64}$}` (StrictSerializer). Always 200. Valid when the row exists, is not revoked, `compare_digest(body.sha256, row.sha256)` holds and `verify(row)` holds. Then `{"valid": true, "issued_at", "student_name", "credits_passed", "kid"}`; otherwise `{"valid": false}`. Audit `transcript.verify` (SUCCESS/DENIED, `object_id` = transcript_id). |
+| `POST transcripts/verify/` | PUBLIC (`AllowAny`, reviewed exception; CSRF enforced), throttle scope `verify` = `30/hour` per IP | Body `{transcript_id: uuid, sha256: ^[0-9a-f]{64}$}` (StrictSerializer). Always 200. Valid when the row exists, is not revoked, `compare_digest(body.sha256, row.sha256)` holds and `verify(row)` holds. Then `{"valid": true, "transcript_id", "issuer", "issued_at", "student_id", "student_name", "pass_mark", "rows": [{term, course_code, course_title, credits, score, passed}], "credits_passed", "kid"}` (the signed content, so the reader can compare every line with the document; the page tells them to); otherwise `{"valid": false}`. Throttle is keyed on the network prefix (IPv4 as-is, IPv6 /64). Audit `transcript.verify` (SUCCESS always; DENIED at most once per network prefix per minute; `object_id` = transcript_id). |
 | `GET transcripts/public-keys/` | PUBLIC | `{"keys": [{"kty": "OKP", "crv": "Ed25519", "x": "...", "kid": "...", "alg": "EdDSA", "use": "sig"}]}` (transcript keys only, never the JWT key). |
 
 * `privacy.services.anonymise_user`: set `revoked_at = now` on the user's issued transcripts (verification
@@ -1030,7 +1036,7 @@ class IssuedTranscript(UUIDModel):           # table "issued_transcripts"
   * CSV: scoped to self; injection neutralised; audited.
   * PDF: starts with `%PDF-`; an `IssuedTranscript` row is created; the signature verifies with the public key
     from `public-keys/`.
-  * Verify: valid for a correct pair; invalid for a wrong hash, an unknown id, a revoked row, and a
+  * Verify: the response `rows` equal the signed payload rows; valid for a correct pair; invalid for a wrong hash, an unknown id, a revoked row, and a
     tampered `payload` (edit the row in the DB).
   * Throttle scope present.
   * Another student cannot reach these endpoints for someone else (no such route).

@@ -26,6 +26,13 @@ if [ ! -s secrets/jwt_signing_key ]; then
   openssl genpkey -algorithm ed25519 -out secrets/jwt_signing_key
   chmod 0644 secrets/jwt_signing_key   # read by the non-root app user via the bind mount; secrets/ stays 0700
 fi
+# Separate Ed25519 key that signs issued transcripts (D36). Never the JWT key; only the backend mounts it.
+if [ ! -s secrets/transcript_signing_key ]; then
+  openssl genpkey -algorithm ed25519 -out secrets/transcript_signing_key
+  chmod 0644 secrets/transcript_signing_key   # read by the non-root app user via the bind mount; secrets/ stays 0700
+fi
+# Optional PEM bundle of previous transcript PUBLIC keys (rotation, so old PDFs keep verifying). Empty by default.
+[ -e secrets/transcript_previous_public_keys ] || : > secrets/transcript_previous_public_keys
 # Optional PEM bundle of previous Ed25519 PUBLIC keys (rotation). Empty by default.
 [ -e secrets/jwt_previous_public_keys ] || : > secrets/jwt_previous_public_keys
 if [ ! -s secrets/tls/origin.key ]; then

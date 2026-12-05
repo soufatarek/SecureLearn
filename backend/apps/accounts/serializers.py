@@ -27,6 +27,10 @@ class TotpCodeSerializer(_Strict):
     code = serializers.CharField(max_length=12, trim_whitespace=True)
 
 
+class RecoveryCodeSerializer(_Strict):
+    code = serializers.CharField(max_length=64, trim_whitespace=True)
+
+
 class WebAuthnCredentialSerializer(_Strict):
     credential = serializers.DictField()
 

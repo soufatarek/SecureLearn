@@ -72,6 +72,8 @@ def test_rubric_frozen_once_graded(world, client_for, assignment):
 def test_edit_draft_with_rubric(world, client_for, assignment):
     c = client_for(world.instructor_cs)
     grade_id = _enter(c, world, assignment, rubric_scores=["1", "1"]).json()["id"]
-    res = c.patch(f"{API}/grades/{grade_id}/", {"rubric_scores": ["6", "4"], "reason": "remarked"})
+    etag = c.get(f"{API}/grades/{grade_id}/")["ETag"]
+    res = c.patch(f"{API}/grades/{grade_id}/", {"rubric_scores": ["6", "4"], "reason": "remarked"},
+                  HTTP_IF_MATCH=etag)
     assert res.status_code == 200 and res.json()["score"] == "10.00"
     assert Grade.objects.get(pk=grade_id).score == Decimal("10.00")

@@ -197,6 +197,8 @@ class Grade(UUIDModel):
     # Extension E5: per-criterion points aligned with assignments.rubric, e.g. ["8.00", "7.50"].
     # When present, score == sum(rubric_scores) (enforced by the grading service).
     rubric_scores = models.JSONField(null=True, blank=True)
+    # Optimistic-concurrency version (D35): +1 on every write, served as the ETag, required in If-Match.
+    version = models.PositiveIntegerField(default=1)
 
     rbac = via_offering("enrolment__offering", owner=("enrolment__user_id",))
 

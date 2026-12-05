@@ -54,6 +54,18 @@ template {
   perms       = "0440"
 }
 template {
+  source      = "/vault/config/templates/transcript_previous_public_keys.ctmpl"
+  destination = "/vault/rendered/transcript_previous_public_keys"
+  perms       = "0440"
+  # Rotation: keep the retired transcript PUBLIC key in secret/securelearn/transcript (previous_public_keys)
+  # for as long as old PDFs must verify; see docs/ops/key-rotation.md.
+}
+template {
+  source      = "/vault/config/templates/transcript_signing_key.ctmpl"
+  destination = "/vault/rendered/transcript_signing_key"
+  perms       = "0440"
+}
+template {
   source      = "/vault/config/templates/jwt_previous_public_keys.ctmpl"
   destination = "/vault/rendered/jwt_previous_public_keys"
   perms       = "0440"

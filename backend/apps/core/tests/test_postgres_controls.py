@@ -279,3 +279,34 @@ def test_erasure_restores_the_callers_rls_user(rls_world, rls_files):
     set_rls_user(None)
     anonymise_user(rls_world.student_other)  # the retention task has no RLS user at all
     assert guc() == ""
+
+
+def test_issued_transcripts_guard_trigger(world, postgres_only):
+    """L6: a signed transcript can only be revoked (NULL -> timestamp); nothing else changes, nothing is deleted,
+    whatever the role (here the superuser)."""
+    from django.utils import timezone
+
+    from apps.records.models import IssuedTranscript
+
+    row = IssuedTranscript.objects.create(student=world.student, payload="{}", sha256="a" * 64, signature="sig",
+                                          kid="kid", issued_at=timezone.now())
+
+    def refused(sql, params=None):
+        with pytest.raises(DatabaseError), transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute(sql, [*(params or []), str(row.pk)])
+
+    refused("UPDATE issued_transcripts SET payload = '{\"x\":1}' WHERE id = %s")
+    refused("UPDATE issued_transcripts SET sha256 = repeat('b', 64) WHERE id = %s")
+    refused("UPDATE issued_transcripts SET signature = 'other' WHERE id = %s")
+    refused("UPDATE issued_transcripts SET kid = 'other' WHERE id = %s")
+    refused("UPDATE issued_transcripts SET issued_at = now() WHERE id = %s")
+    refused("UPDATE issued_transcripts SET student_id = %s WHERE id = %s", [str(world.student_other.pk)])
+    refused("DELETE FROM issued_transcripts WHERE id = %s")
+    with connection.cursor() as cursor:
+        cursor.execute("UPDATE issued_transcripts SET revoked_at = now() WHERE id = %s", [str(row.pk)])
+    refused("UPDATE issued_transcripts SET revoked_at = NULL WHERE id = %s")  # un-revoking is refused
+    refused("UPDATE issued_transcripts SET revoked_at = now() + interval '1 day' WHERE id = %s")
+    refused("DELETE FROM issued_transcripts WHERE id = %s")
+    row.refresh_from_db()
+    assert row.revoked_at is not None and row.payload == "{}"

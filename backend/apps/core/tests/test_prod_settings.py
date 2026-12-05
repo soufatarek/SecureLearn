@@ -25,6 +25,7 @@ def _ed25519_pem() -> str:
 
 
 _JWT_KEY = _ed25519_pem()
+_TRANSCRIPT_KEY = _ed25519_pem()
 _TEST_SECRETS = ["1x0000000000000000000000000000000AA", "2x0000000000000000000000000000000AA",
                  "3x0000000000000000000000000000000AA"]
 
@@ -43,6 +44,7 @@ def _import_prod(tmp_path, code=None, **overrides) -> subprocess.CompletedProces
         "WEBAUTHN_RP_ID": "lms.example.org",
         "FRONTEND_ORIGIN": "https://lms.example.org",
         "JWT_SIGNING_KEY": _JWT_KEY,
+        "TRANSCRIPT_SIGNING_KEY": _TRANSCRIPT_KEY,
         "SUBMISSION_UPLOAD_ROOT": str(tmp_path / "uploads"),
         "CLAMAV_HOST": "clamav",
         **overrides,
@@ -327,3 +329,68 @@ def test_prod_refuses_a_fake_scanner(tmp_path):
 def test_prod_starts_with_absolute_upload_root_and_clamav(tmp_path):
     result = _import_prod(tmp_path, TURNSTILE_SECRET_KEY="0x-real-secret", **_HOSTNAMES)
     assert result.returncode == 0, result.stderr
+
+
+# --- transcript signing key (D36) ------------------------------------------------------------------------------
+def test_prod_requires_transcript_signing_key(tmp_path):
+    result = _import_prod(tmp_path, TRANSCRIPT_SIGNING_KEY=None, **_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "TRANSCRIPT_SIGNING_KEY" in result.stderr
+
+
+def test_prod_refuses_a_transcript_key_equal_to_the_jwt_key(tmp_path):
+    result = _import_prod(tmp_path, TRANSCRIPT_SIGNING_KEY=_JWT_KEY, **_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "must differ from JWT_SIGNING_KEY" in result.stderr
+
+
+def test_prod_rejects_non_ed25519_transcript_key(tmp_path):
+    result = _import_prod(tmp_path, TRANSCRIPT_SIGNING_KEY=_rsa_pem(), **_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "TRANSCRIPT_SIGNING_KEY" in result.stderr
+
+
+def test_prod_rejects_garbage_transcript_key_without_echoing_it(tmp_path):
+    result = _import_prod(tmp_path, TRANSCRIPT_SIGNING_KEY="not-a-pem-SECRETMARKER", **_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "SECRETMARKER" not in result.stderr
+
+
+def test_prod_starts_with_a_distinct_transcript_key(tmp_path):
+    result = _import_prod(tmp_path, "import config.settings.prod as p; print(bool(p.TRANSCRIPT_SIGNING_KEY))", **_BASE)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "True"
+
+
+def test_worker_and_migrate_may_run_without_the_transcript_key_but_never_with_the_jwt_key(tmp_path):
+    ok = _import_prod(tmp_path, TRANSCRIPT_SIGNING_KEY=None, REQUIRE_TRANSCRIPT_SIGNING_KEY="false", **_BASE)
+    assert ok.returncode == 0, ok.stderr
+    bad = _import_prod(tmp_path, TRANSCRIPT_SIGNING_KEY=_JWT_KEY, REQUIRE_TRANSCRIPT_SIGNING_KEY="false", **_BASE)
+    assert bad.returncode != 0 and "must differ" in bad.stderr
+
+
+def _pub(key_pem: str) -> str:
+    from cryptography.hazmat.primitives import serialization
+
+    return serialization.load_pem_private_key(key_pem.encode(), password=None).public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+
+
+def test_prod_accepts_valid_previous_transcript_public_keys(tmp_path):
+    result = _import_prod(tmp_path, "import config.settings.prod as p; print('ok')",
+                          TRANSCRIPT_PREVIOUS_PUBLIC_KEYS=_pub(_ed25519_pem()), **_BASE)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("kind", ["garbage", "private", "rsa", "jwt", "current"])
+def test_prod_rejects_bad_previous_transcript_public_keys(tmp_path, kind):
+    bundle = {"garbage": "not a key", "private": _ed25519_pem(), "rsa": _rsa_pem(),
+              "jwt": _pub(_JWT_KEY), "current": _pub(_TRANSCRIPT_KEY)}[kind]
+    if kind == "rsa":
+        from cryptography.hazmat.primitives import serialization
+
+        bundle = serialization.load_pem_private_key(bundle.encode(), password=None).public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+    result = _import_prod(tmp_path, TRANSCRIPT_PREVIOUS_PUBLIC_KEYS=bundle, **_BASE)
+    assert result.returncode != 0
+    assert "TRANSCRIPT_PREVIOUS_PUBLIC_KEYS" in result.stderr

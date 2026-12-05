@@ -38,7 +38,8 @@ def test_grade_patch_rejects_unknown_key(world, client_for):
         "enrolment_id": str(enrol.pk), "assessment_type": "FINAL",
         "assessment_id": str(world.offering_cs.pk), "score": "40"})
     assert made.status_code == 201, made.content
-    r = inst.patch(f"{API}assessment/grades/{made.json()['id']}/", {"score": "41", "reason": "fix", "zzz": 1})
+    r = inst.patch(f"{API}assessment/grades/{made.json()['id']}/", {"score": "41", "reason": "fix", "zzz": 1},
+                   HTTP_IF_MATCH='"1"')
     assert r.status_code == 400 and _fields(r)["zzz"] == ["Unknown field."]
 
 

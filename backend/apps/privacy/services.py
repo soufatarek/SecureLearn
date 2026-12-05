@@ -19,7 +19,7 @@ from rest_framework.exceptions import PermissionDenied
 
 from apps.academics.models import (CourseOffering, Department, Enrolment, EnrolmentStatus, Faculty,
                                    RoleInCourse, Term)
-from apps.accounts.models import Consent, MfaFactor, RefreshToken, RevokeReason, User, UserProfile, UserSession, UserStatus
+from apps.accounts.models import Consent, MfaFactor, MfaRecoveryCode, RefreshToken, RevokeReason, User, UserProfile, UserSession, UserStatus
 from apps.accounts.services.sessions import revoke_user_sessions
 from apps.assessment.models import Grade, GradeStatus, QuizAttempt, Submission, SubmissionFile
 from apps.audit.services import Outcome, record
@@ -28,6 +28,7 @@ from apps.core.exceptions import Conflict
 from apps.delivery.models import Message
 from apps.rbac.models import UserRole
 from apps.rbac.services import revoke_grant
+from apps.records.models import IssuedTranscript
 
 from .models import DataSubjectRequest, DsrStatus, DsrType
 
@@ -77,7 +78,12 @@ def anonymise_user(user: User) -> None:
     """Irreversibly strip identity from ``user`` while keeping the row (FKs, retention)."""
     UserProfile.objects.filter(user=user).delete()
     MfaFactor.objects.filter(user=user).delete()
+    MfaRecoveryCode.objects.filter(user=user).delete()
     now = timezone.now()
+    # Signed transcripts (WP4, D36): verification must answer `valid: false` from now on, so every issued row is
+    # revoked. The payload and signature are KEPT: a transcript is a signed academic record, retained under the
+    # same legal basis as the grades behind it (the student's name inside it is the record's content).
+    IssuedTranscript.objects.filter(student=user, revoked_at__isnull=True).update(revoked_at=now)
     Consent.objects.filter(user=user, withdrawn_at__isnull=True).update(withdrawn_at=now)
     for grant in UserRole.objects.filter(user=user, valid_to__isnull=True) | UserRole.objects.filter(
         user=user, valid_to__gt=now

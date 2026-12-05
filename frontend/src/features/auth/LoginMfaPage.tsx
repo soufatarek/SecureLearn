@@ -7,7 +7,7 @@ import { useAuth } from '@/auth/AuthContext'
 import { Button, Card, ErrorBanner, PageHeader, TextField } from '@/components/ui'
 import { api, resetCsrfToken } from '@/lib/api'
 import { errorFlag } from './forms'
-import { totpSchema, type TotpValues } from './schemas'
+import { recoverySchema, totpSchema, type RecoveryValues, type TotpValues } from './schemas'
 import type { MfaMethod } from './types'
 import { getAssertion, webauthnSupported } from './webauthn'
 
@@ -28,6 +28,7 @@ export function LoginMfaPage() {
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<TotpValues>({ resolver: zodResolver(totpSchema) })
+  const recoveryForm = useForm<RecoveryValues>({ resolver: zodResolver(recoverySchema) })
 
   // The pre-auth state lives server-side; without our navigation state the user starts over.
   if (!state?.methods) return <Navigate to="/login" replace />
@@ -52,6 +53,16 @@ export function LoginMfaPage() {
     setError(null)
     try {
       await api.post('/auth/login/mfa/totp/', { code: values.code })
+      await done()
+    } catch (err) {
+      fail(err)
+    }
+  })
+
+  const onRecovery = recoveryForm.handleSubmit(async (values) => {
+    setError(null)
+    try {
+      await api.post('/auth/login/mfa/recovery/', { code: values.code })
       await done()
     } catch (err) {
       fail(err)
@@ -91,6 +102,24 @@ export function LoginMfaPage() {
               />
               <Button type="submit" disabled={isSubmitting} className="w-full">
                 Verify code
+              </Button>
+            </form>
+          )}
+          {methods.includes('recovery') && (
+            <form onSubmit={onRecovery} noValidate className="space-y-4 border-t border-slate-200 pt-4">
+              <p className="text-sm text-slate-700">
+                Lost your authenticator? Use one of your recovery codes. Each code works once.
+              </p>
+              <TextField
+                label="Recovery code"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={64}
+                error={recoveryForm.formState.errors.code?.message}
+                {...recoveryForm.register('code')}
+              />
+              <Button type="submit" variant="secondary" disabled={recoveryForm.formState.isSubmitting} className="w-full">
+                Use a recovery code
               </Button>
             </form>
           )}

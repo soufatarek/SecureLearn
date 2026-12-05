@@ -49,6 +49,20 @@ def auth_throttle_classes() -> list:
     return [AuthRateThrottle] if settings.REST_FRAMEWORK.get("DEFAULT_THROTTLE_CLASSES") else []
 
 
+class NetworkPrefixScopedThrottle(ScopedRateThrottle):
+    """Scoped throttle keyed on the client's network prefix (IPv4 as-is, IPv6 /64), so an IPv6 client cannot
+    dodge the limit by rotating addresses inside its own /64."""
+
+    def get_ident(self, request):
+        from apps.core.net import network_prefix
+
+        return network_prefix(getattr(request, "client_ip", None)) or super().get_ident(request)
+
+
+def verify_throttle_classes() -> list:
+    return [NetworkPrefixScopedThrottle] if settings.REST_FRAMEWORK.get("DEFAULT_THROTTLE_CLASSES") else []
+
+
 class RefreshRateThrottle(ClientIPIdentMixin, SimpleRateThrottle):
     """POST /auth/refresh/ (scope ``refresh``). Replaces the global anon/user throttles for that view.
 

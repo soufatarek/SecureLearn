@@ -46,6 +46,7 @@ from apps.accounts.serializers import (
     PasswordResetRequestSerializer,
     ProfileUpdateSerializer,
     ReauthSerializer,
+    RecoveryCodeSerializer,
     SessionSerializer,
     TotpCodeSerializer,
     TotpConfirmSerializer,
@@ -56,7 +57,7 @@ from apps.accounts.serializers import (
 from apps.accounts.services import attempts
 from apps.accounts.services import auth as auth_service
 from apps.accounts.services import mfa as mfa_service
-from apps.accounts.services import enrolment, notifications, passwords
+from apps.accounts.services import enrolment, notifications, passwords, recovery
 from apps.accounts.services.sessions import (
     SESSION_ROW_KEY,
     clear_refresh_cookie,
@@ -257,6 +258,8 @@ class LoginView(PublicAuthView):
 
         methods = sorted({f.type.lower() for f in user.mfa_factors.all()})
         if methods:
+            if recovery.remaining(user) > 0:
+                methods.append("recovery")
             attempts.release(keys)  # password stage passed; the second factor is what is counted next
             auth_service.begin_preauth(request, user)
             record("auth.login.password", request=request, actor=user, object_type="user", object_id=user.pk)
@@ -283,7 +286,7 @@ class _MfaLoginView(PublicAuthView):
         keys = _login_keys(request, user.email)
         return keys, _reserve(request, keys)
 
-    def failed(self, request, user: User) -> Response:
+    def failed(self, request, user: User, action: str = "auth.mfa") -> Response:
         auth_service.register_failure(user, user.email)
         dropped = auth_service.note_preauth_failure(request)
         if auth_service.is_locked(user):
@@ -291,16 +294,16 @@ class _MfaLoginView(PublicAuthView):
             dropped = True
             record("auth.lockout", request=request, actor=user, object_type="user", object_id=user.pk,
                    outcome=Outcome.DENIED)
-        record("auth.mfa", request=request, actor=user, object_type="user", object_id=user.pk,
+        record(action, request=request, actor=user, object_type="user", object_id=user.pk,
                outcome=Outcome.DENIED)
         return _error(request, "invalid_credentials", "Invalid or expired code.",
                       fields={"restart_login": dropped})
 
-    def succeeded(self, request, user: User, keys) -> Response:
+    def succeeded(self, request, user: User, keys, action: str = "auth.mfa") -> Response:
         row = auth_service.finish_login(request, user)
         _settle_success(keys)
         enrolment.mark_session_verified(request)  # this session passed a second factor (D26)
-        record("auth.mfa", request=request, actor=user, object_type="user", object_id=user.pk)
+        record(action, request=request, actor=user, object_type="user", object_id=user.pk)
         record("auth.login", request=request, actor=user, object_type="user", object_id=user.pk)
         return _login_response(row, {"mfa_required": False})
 
@@ -320,6 +323,28 @@ class LoginTotpView(_MfaLoginView):
         if mfa_service.verify_user_totp(user, data.validated_data["code"]) is None:
             return self.failed(request, user)
         return self.succeeded(request, user, keys)
+
+
+class LoginRecoveryView(_MfaLoginView):
+    """Second step with a single-use recovery code (D37). Counts as a second factor (marks the session
+    MFA-verified, D26). A malformed code is a failure like any wrong one."""
+
+    def post(self, request):
+        user = self.preauth_user(request)
+        keys, blocked = self.begin(request, user)
+        if blocked is not None:
+            return blocked
+        data = RecoveryCodeSerializer(data=request.data)
+        try:
+            data.is_valid(raise_exception=True)
+        except ValidationError:
+            attempts.release(keys)  # a malformed body is not a guess
+            raise
+        if not recovery.consume(user, data.validated_data["code"]):  # normalise() -> None is a failure too
+            return self.failed(request, user, "auth.mfa.recovery")
+        response = self.succeeded(request, user, keys, "auth.mfa.recovery")
+        notifications.enqueue_security_email(user.pk, "recovery_code_used")
+        return response
 
 
 class LoginWebAuthnOptionsView(_MfaLoginView):
@@ -637,6 +662,8 @@ class SessionRevokeOthersView(SelfView):
 def _mfa_changed(request, user: User, action: str, factor_id, *, bound: bool = False) -> None:
     user.mfa_enabled = user.mfa_factors.exists()
     user.save(update_fields=["mfa_enabled", "updated_at"])
+    if not user.mfa_enabled:
+        recovery.delete_all(user)  # codes only make sense next to a factor (D37)
     revoke_user_sessions(user, except_session_id=current_session_id(request), reason=RevokeReason.MFA)
     if bound:  # this session just proved a factor (with the e-mailed code if it was unverified)
         enrolment.mark_session_verified(request)
@@ -663,6 +690,32 @@ class EnrolmentCodeRequestView(SelfAuthView):
         notifications.enqueue_enrolment_email(user.pk)  # task mints the code; nothing secret in the queue
         record("mfa.enrolment_code.request", request=request, object_type="user", object_id=user.pk)
         return Response({}, status=status.HTTP_202_ACCEPTED)
+
+
+class RecoveryCodesView(SelfAuthView):
+    """GET: how many codes are left. POST: replace them (password step-up, MFA accounts only); the new
+    codes are returned in this response only and are never stored or logged in clear."""
+
+    def get(self, request):
+        user = request.user
+        generated = recovery.generated_at(user)
+        return Response({"remaining": recovery.remaining(user),
+                         "generated_at": generated.isoformat() if generated else None})
+
+    def post(self, request):
+        user = request.user
+        data = ReauthSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        if not user.mfa_enabled:
+            raise Conflict("Set up a multi-factor method before generating recovery codes.")
+        denied = _reauth_failure(request, user, data.validated_data["password"], "mfa.recovery_codes.generate",
+                                 "user", user.pk)
+        if denied is not None:
+            return denied
+        codes = recovery.generate(user)
+        notifications.enqueue_security_email(user.pk, "recovery_codes_generated")
+        record("mfa.recovery_codes.generate", request=request, object_type="user", object_id=user.pk)
+        return Response({"codes": codes})
 
 
 class TotpSetupView(SelfAuthView):
@@ -769,5 +822,7 @@ class FactorDetailView(SelfAuthView):
         factor_id = factor.pk
         with transaction.atomic():
             factor.delete()
+            if not user.mfa_factors.exists():
+                recovery.delete_all(user)  # codes are only meaningful next to a factor
             _mfa_changed(request, user, "mfa.remove", factor_id)
         return Response(status=status.HTTP_204_NO_CONTENT)

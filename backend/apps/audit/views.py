@@ -8,11 +8,13 @@ from __future__ import annotations
 
 from django.conf import settings
 from django.db.models import Q
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.pagination import DefaultPagination
 
+from . import dashboard
 from .models import AuditLog, Outcome
 from .serializers import AuditFilterSerializer, AuditLogSerializer
 from .services import record, verify_chain
@@ -74,6 +76,21 @@ class SecurityEventListView(_AuditListView):
 
     def base(self):
         return _base_queryset().filter(Q(outcome__in=[Outcome.DENIED, Outcome.ERROR]) | Q(action__startswith="auth."))
+
+
+class SecurityDashboardView(APIView):
+    """CISO dashboard (D38): aggregates only, no personal data. Uses the existing audit.view permission."""
+
+    allowed_query_params = ("hours",)
+    required_permissions = {"GET": "audit.view"}
+
+    def get(self, request):
+        raw = request.query_params.get("hours", str(dashboard.DEFAULT_WINDOW))
+        if not raw.isdigit() or int(raw) not in dashboard.ALLOWED_WINDOWS:
+            raise ValidationError({"hours": [f"Must be one of {', '.join(map(str, dashboard.ALLOWED_WINDOWS))}."]})
+        data = dashboard.build(int(raw))
+        record("audit.dashboard.view", request=request, object_type="security_dashboard")
+        return Response(data)
 
 
 class VerifyChainView(APIView):

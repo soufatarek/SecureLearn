@@ -24,6 +24,8 @@ from .base import (
     JWT_SIGNING_KEY,
     REDIS_HOST,
     SUBMISSION_UPLOAD_ROOT,
+    TRANSCRIPT_PREVIOUS_PUBLIC_KEYS,
+    TRANSCRIPT_SIGNING_KEY,
     TRUSTED_PROXY_IPS,
     TURNSTILE_ALLOW_TEST_CONFIG,
     TURNSTILE_DISABLED,
@@ -123,6 +125,46 @@ if not 60 <= JWT_ACCESS_TTL_SECONDS <= 900:
     raise ImproperlyConfigured("JWT_ACCESS_TTL_SECONDS must be between 60 and 900 in production")
 REFRESH_COOKIE_NAME = "__Host-refresh_token"
 REFRESH_COOKIE_SECURE = True
+
+# Transcript signing key (D36): required for the processes that issue transcripts (the backend). The worker and
+# the migrate job do not mount it and set REQUIRE_TRANSCRIPT_SIGNING_KEY=false; whenever a key IS present it
+# must be Ed25519 and must not be the JWT key (compared by public key, so a re-encoded copy is caught too).
+if TRANSCRIPT_SIGNING_KEY:
+    try:
+        _transcript_key = serialization.load_pem_private_key(TRANSCRIPT_SIGNING_KEY.encode("ascii"), password=None)
+    except (ValueError, TypeError, UnicodeEncodeError):
+        raise ImproperlyConfigured(
+            "TRANSCRIPT_SIGNING_KEY must be a PEM-encoded PKCS#8 Ed25519 private key") from None
+    if not isinstance(_transcript_key, Ed25519PrivateKey):
+        raise ImproperlyConfigured("TRANSCRIPT_SIGNING_KEY must be an Ed25519 private key")
+    _raw = (serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    _jwt_loaded = serialization.load_pem_private_key(JWT_SIGNING_KEY.encode("ascii"), password=None)
+    if _transcript_key.public_key().public_bytes(*_raw) == _jwt_loaded.public_key().public_bytes(*_raw):
+        raise ImproperlyConfigured("TRANSCRIPT_SIGNING_KEY must differ from JWT_SIGNING_KEY")
+    _own_public = _transcript_key.public_key().public_bytes(*_raw)
+    del _transcript_key, _jwt_loaded
+else:
+    _own_public = None
+    if env_bool("REQUIRE_TRANSCRIPT_SIGNING_KEY", True):
+        raise ImproperlyConfigured("TRANSCRIPT_SIGNING_KEY must be set in production")
+# Rotation bundle (M2): only Ed25519 PUBLIC keys; a retired key may be neither the live JWT public key nor the
+# current transcript key. Validated in every process (the worker has the bundle's checks too, but no key).
+_tprev_text = TRANSCRIPT_PREVIOUS_PUBLIC_KEYS or ""
+if re.sub(r"-----BEGIN [A-Z ]+-----.*?-----END [A-Z ]+-----", "", _tprev_text, flags=re.S).strip():
+    raise ImproperlyConfigured("TRANSCRIPT_PREVIOUS_PUBLIC_KEYS must contain only PEM public keys")
+_jwt_pub_now = serialization.load_pem_private_key(JWT_SIGNING_KEY.encode("ascii"), password=None).public_key()
+for _block in re.findall(r"-----BEGIN [A-Z ]+-----.*?-----END [A-Z ]+-----", _tprev_text, re.S):
+    try:
+        _public = serialization.load_pem_public_key(_block.encode("ascii"))
+    except (ValueError, TypeError, UnicodeEncodeError):
+        raise ImproperlyConfigured("TRANSCRIPT_PREVIOUS_PUBLIC_KEYS holds a block that is not a PEM public key") from None
+    if not isinstance(_public, Ed25519PublicKey):
+        raise ImproperlyConfigured("TRANSCRIPT_PREVIOUS_PUBLIC_KEYS must hold Ed25519 public keys only")
+    _raw_pub = _public.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    if _raw_pub == _jwt_pub_now.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw):
+        raise ImproperlyConfigured("TRANSCRIPT_PREVIOUS_PUBLIC_KEYS must not contain the JWT public key")
+    if _raw_pub == _own_public:
+        raise ImproperlyConfigured("TRANSCRIPT_PREVIOUS_PUBLIC_KEYS must not contain the current transcript key")
 
 # Coursework uploads (WP2, D34): an absolute storage root, a real scanner. The in-process fake is test-only.
 if not SUBMISSION_UPLOAD_ROOT.is_absolute():

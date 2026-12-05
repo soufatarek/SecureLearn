@@ -10,5 +10,6 @@ app_name = "audit"
 urlpatterns = [
     path("logs/", views.AuditLogListView.as_view(), name="logs"),
     path("security-events/", views.SecurityEventListView.as_view(), name="security-events"),
+    path("dashboard/", views.SecurityDashboardView.as_view(), name="dashboard"),
     path("verify/", views.VerifyChainView.as_view(), name="verify"),
 ]

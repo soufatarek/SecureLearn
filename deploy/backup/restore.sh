@@ -27,7 +27,9 @@ work=""; toc=""; toc_restore=""
 # The filtered TOC (object names only) goes to /tmp/$ctoc inside the postgres container. Only the bare name
 # is passed as an argument, because Git Bash on Windows rewrites arguments that start with "/".
 ctoc="securelearn-restore-$$.list"
+ok=0; track=0   # track=1 in scratch (restore-test) mode; ok=1 only after verification finished (D38)
 cleanup() {
+  if [ "$track" = 1 ] && [ "$ok" != 1 ]; then record_backup restore_test failed; fi
   [ -z "$work" ] || rm -rf "$work"
   [ -z "$toc" ] && return 0   # refused before pass 1: nothing was created in the container
   rm -f "$toc" "$toc_restore"
@@ -43,7 +45,7 @@ dump="$work/dump.gpg"
 verify_backup_sig "$dump" "$(basename -- "$orig")" || exit 5
 case "$mode" in
   --production-empty) db=securelearn ;;
-  scratch|--keep) db=securelearn_restore_test ;;
+  scratch|--keep) db=securelearn_restore_test; track=1 ;;
   *) echo "unknown mode" >&2; exit 2 ;;
 esac
 psql_in() {
@@ -89,4 +91,7 @@ if [ "$db" != securelearn ] && [ "$mode" != "--keep" ]; then
   psql_in -d postgres -c "DROP DATABASE $db"
   log "scratch database dropped"
 fi
+# The per-term restore test (scratch database, verification passed) is what the dashboard tracks (D38); any earlier
+# exit in scratch mode is recorded as failed by cleanup().
+if [ "$track" = 1 ]; then ok=1; record_backup restore_test ok; fi
 log "restore verification finished"

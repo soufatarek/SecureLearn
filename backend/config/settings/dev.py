@@ -28,5 +28,13 @@ else:
     JWT_SIGNING_KEY = Ed25519PrivateKey.generate().private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode("ascii")
     logging.getLogger("securelearn.security").warning("JWT_SIGNING_KEY not set: using an ephemeral dev key")
+from .base import TRANSCRIPT_SIGNING_KEY as _BASE_TRANSCRIPT_KEY  # noqa: E402
+
+if _BASE_TRANSCRIPT_KEY:
+    TRANSCRIPT_SIGNING_KEY = _BASE_TRANSCRIPT_KEY
+else:
+    TRANSCRIPT_SIGNING_KEY = Ed25519PrivateKey.generate().private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode("ascii")
+    logging.getLogger("securelearn.security").warning("TRANSCRIPT_SIGNING_KEY not set: using an ephemeral dev key")
 REFRESH_COOKIE_NAME = "sl_refresh"  # no __Host- prefix on plain HTTP
 REFRESH_COOKIE_SECURE = False

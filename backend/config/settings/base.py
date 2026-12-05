@@ -168,6 +168,10 @@ JWT_LEEWAY_SECONDS = 10
 REFRESH_COOKIE_NAME = "__Host-refresh_token"
 REFRESH_COOKIE_SECURE = True
 REFRESH_REUSE_GRACE_SECONDS = 30  # a rotated token presented again within this window is a benign retry (D32)
+# Ed25519 key that signs issued transcripts (D36). Separate from the JWT key; prod.py requires it (backend only).
+TRANSCRIPT_SIGNING_KEY = get_secret("TRANSCRIPT_SIGNING_KEY")
+# Optional PEM bundle of retired transcript PUBLIC keys: old PDFs keep verifying after a rotation (docs/ops/key-rotation.md).
+TRANSCRIPT_PREVIOUS_PUBLIC_KEYS = get_secret("TRANSCRIPT_PREVIOUS_PUBLIC_KEYS", "")
 JWT_DENY_AFTER_COMMIT = True  # test.py turns this off: the test transaction never commits
 DEVICE_BINDING_IPV4_PREFIX = 24
 DEVICE_BINDING_IPV6_PREFIX = 56
@@ -306,6 +310,7 @@ REST_FRAMEWORK = {
         "refresh": "30/min",  # POST /auth/refresh/ (RefreshRateThrottle)
         "message": "20/min",  # private messages and forum posts (throttle_scope = "message")
         "upload": "20/hour",  # coursework uploads (throttle_scope = "upload")
+        "verify": "30/hour",  # public transcript verification (throttle_scope = "verify"), per client IP
     },
     "DEFAULT_PAGINATION_CLASS": "apps.core.pagination.DefaultPagination",
     "PAGE_SIZE": 25,

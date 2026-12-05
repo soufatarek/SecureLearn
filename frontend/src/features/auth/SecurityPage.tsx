@@ -17,6 +17,7 @@ import {
   type TotpConfirmValues,
 } from './schemas'
 import type { MfaFactor, SessionInfo, TotpSetup } from './types'
+import { RecoveryCodesCard } from './RecoveryCodesCard'
 import { createCredential, webauthnSupported } from './webauthn'
 
 export function SecurityPage() {
@@ -32,6 +33,7 @@ export function SecurityPage() {
       )}
       <ChangePasswordCard />
       <MfaCard />
+      {auth.me?.mfa_enabled && !auth.me.mfa_enrolment_required && <RecoveryCodesCard />}
       <SessionsCard />
     </div>
   )

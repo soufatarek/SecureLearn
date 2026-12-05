@@ -4,6 +4,10 @@
 set -Eeuo pipefail
 . "$(dirname "$0")/common.sh"
 : "${BACKUP_SIGNING_KEY:?set BACKUP_SIGNING_KEY (signing key fingerprint) in $ENV_FILE}"
+# Any exit that is not the explicit success below records `failed` exactly once (an ERR trap would also fire
+# inside subshells and pipelines under set -E and could record twice).
+ok=0
+trap '[ "$ok" = 1 ] || record_backup dump failed' EXIT
 ts="$(date -u +%Y%m%dT%H%M%SZ)"
 dump="$BACKUP_DIR/dumps/securelearn-$ts.dump.gpg"
 globals="$BACKUP_DIR/dumps/globals-$ts.sql.gpg"
@@ -21,4 +25,6 @@ for f in "$dump" "$globals"; do
 done
 replicate "$dump" "$dump.sha256" "$dump.sig" "$globals" "$globals.sha256" "$globals.sig"
 "$(dirname "$0")/prune.sh"
+ok=1
+record_backup dump ok "$(awk '{print $1}' "$dump.sha256")"
 log "nightly backup OK: $(basename "$dump")"

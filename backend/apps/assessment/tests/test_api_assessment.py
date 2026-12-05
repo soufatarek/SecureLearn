@@ -462,12 +462,18 @@ def test_hod_cannot_edit_scores_and_instructor_cannot_approve(world, client_for)
     assert client_for(world.instructor_math).post(url(f"grades/{gid}/submit/"), {}).status_code == 404
 
 
+def if_match(client, gid) -> dict:
+    """The If-Match header for the grade's current version (read through GET, as the SPA does, D35)."""
+    return {"HTTP_IF_MATCH": client.get(url(f"grades/{gid}/"))["ETag"]}
+
+
 def test_draft_edit_requires_reason_and_writes_history(world, client_for):
     inst = client_for(world.instructor_cs)
     gid = enter(inst, world, "40").json()["id"]
-    assert inst.patch(url(f"grades/{gid}/"), {"score": "45"}).status_code == 400  # reason required
-    assert inst.patch(url(f"grades/{gid}/"), {"score": "45", "reason": ""}).status_code == 400
-    assert inst.patch(url(f"grades/{gid}/"), {"score": "45", "reason": "recheck"}).status_code == 200
+    hdr = if_match(inst, gid)
+    assert inst.patch(url(f"grades/{gid}/"), {"score": "45"}, **hdr).status_code == 400  # reason required
+    assert inst.patch(url(f"grades/{gid}/"), {"score": "45", "reason": ""}, **hdr).status_code == 400
+    assert inst.patch(url(f"grades/{gid}/"), {"score": "45", "reason": "recheck"}, **hdr).status_code == 200
     rows = list(GradeHistory.objects.filter(grade_id=gid).order_by("changed_at"))
     assert [r.new_score for r in rows] == [Decimal("40.00"), Decimal("45.00")]
     assert rows[-1].old_score == Decimal("40.00") and rows[-1].reason == "recheck"
@@ -477,7 +483,8 @@ def test_draft_edit_requires_reason_and_writes_history(world, client_for):
     assert client_for(world.instructor_math).get(url(f"grades/{gid}/history/")).status_code == 404
     # a SUBMITTED grade is no longer editable
     inst.post(url(f"grades/{gid}/submit/"), {})
-    assert inst.patch(url(f"grades/{gid}/"), {"score": "50", "reason": "x"}).status_code == 409
+    assert inst.patch(url(f"grades/{gid}/"), {"score": "50", "reason": "x"},
+                      **if_match(inst, gid)).status_code == 409
 
 
 def test_return_requires_reason_and_reopens_draft(world, client_for):

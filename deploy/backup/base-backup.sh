@@ -3,6 +3,8 @@
 # archived WAL). Streams a tar.gz of PGDATA straight into GPG; nothing unencrypted touches disk.
 set -Eeuo pipefail
 . "$(dirname "$0")/common.sh"
+ok=0   # any exit but the explicit success below records `failed` exactly once
+trap '[ "$ok" = 1 ] || record_backup base failed' EXIT
 ts="$(date -u +%Y%m%dT%H%M%SZ)"
 out="$BACKUP_DIR/base/base-$ts.tar.gz.gpg"
 dc exec -T postgres sh -c 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)" pg_basebackup -U postgres -D - -Ft -X fetch -Z gzip:6 --checkpoint=fast' \
@@ -12,4 +14,6 @@ mv "$out.tmp" "$out"
 (cd "$(dirname "$out")" && sha256sum "$(basename "$out")" > "$(basename "$out").sha256")
 replicate "$out" "$out.sha256"
 "$(dirname "$0")/prune.sh"
+ok=1
+record_backup base ok "$(awk '{print $1}' "$out.sha256")"
 log "base backup OK: $(basename "$out")"

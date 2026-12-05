@@ -12,6 +12,12 @@ case "$RETENTION_DAYS" in ''|*[!0-9]*) echo "RETENTION_DAYS must be a number" >&
 mkdir -p "$BACKUP_DIR"/dumps "$BACKUP_DIR"/base "$BACKUP_DIR"/wal
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }   # never log data or key material
 dc() { (cd "$COMPOSE_DIR" && docker compose -p "$COMPOSE_PROJECT" "$@"); }
+# record_backup KIND STATUS [SHA256]: write the outcome to the audit log (CISO dashboard, D38). A failure to record
+# must never fail or mask the backup itself, so it only warns.
+record_backup() {
+  dc exec -T backend python manage.py record_backup_event --kind "$1" --status "$2" ${3:+--sha256 "$3"} >/dev/null \
+    || log "WARNING could not record backup event"
+}
 encrypt() { gpg --batch --yes --trust-model always --encrypt --recipient "$GPG_RECIPIENT" "$@"; }
 # replicate FILE...: copy to the offline drive and the off-site target when configured.
 replicate() {

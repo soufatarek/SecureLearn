@@ -1,0 +1,2 @@
+{{- /* KV v2 path secret/securelearn/transcript; optional field "previous_public_keys" = PEM bundle of retired transcript Ed25519 PUBLIC keys; empty when absent */ -}}
+{{- with secret "secret/data/securelearn/transcript" -}}{{ or .Data.data.previous_public_keys "" }}{{- end -}}

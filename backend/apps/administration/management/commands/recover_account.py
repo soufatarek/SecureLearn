@@ -3,7 +3,7 @@
     python manage.py recover_account --user a@uni.example [--reactivate] [--reset-mfa]
 
 Run on the server console (VPN only); console access is the control, as for ``grant_sysadmin``.
-``--reset-mfa`` deletes every second factor, clears ``mfa_enabled`` and revokes all sessions; the
+``--reset-mfa`` deletes every second factor and recovery code, clears ``mfa_enabled`` and revokes all sessions; the
 owner then signs in with the password only and must re-enrol (enrolment code e-mailed, D26).
 ``--reactivate`` moves a SUSPENDED or LOCKED account back to ACTIVE and clears the lockout counters.
 Each change is audited (actor_role SYSTEM) and raises a ``breakglass.*`` alert event. The user row is
@@ -18,7 +18,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from apps.accounts.models import MfaFactor, RevokeReason, User, UserStatus
-from apps.accounts.services import notifications
+from apps.accounts.services import notifications, recovery
 from apps.accounts.services.sessions import revoke_user_sessions
 from apps.audit.services import Outcome, record
 
@@ -62,6 +62,7 @@ class Command(BaseCommand):
                 removed = MfaFactor.objects.filter(user=user).delete()[1].get("accounts.MfaFactor", 0)
                 user.mfa_enabled = False
                 user.save(update_fields=["mfa_enabled", "updated_at"])
+                recovery.delete_all(user)  # old codes must not survive the reset (same atomic block)
                 revoked = revoke_user_sessions(user, reason=RevokeReason.RECOVERY)
                 record("mfa.reset", actor_role="SYSTEM", object_type="user", object_id=user.pk)
                 transaction.on_commit(lambda: notifications.enqueue_security_email(pk, "mfa_changed"))

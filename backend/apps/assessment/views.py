@@ -5,6 +5,7 @@ time comes from the server clock (R-TIME)."""
 from __future__ import annotations
 
 import logging
+import re
 
 from django.db import transaction
 from django.http import FileResponse, Http404
@@ -50,11 +51,18 @@ from .services.common import (
     get_scoped_staff,
     offering_of,
 )
-from .services.errors import Conflict, FileNotAvailable, PublishedImmutable
+from .services.errors import (
+    Conflict,
+    FileNotAvailable,
+    PreconditionFailed,
+    PreconditionRequired,
+    PublishedImmutable,
+)
 from .upload_handlers import LimitedTemporaryFileUploadHandler
 from .tasks import compute_similarity
 
 logger = logging.getLogger("securelearn.security")
+_STRONG_ETAG = re.compile(r'"([0-9]{1,9})"')  # strong tags only (D35); W/"1" never matches
 
 
 def scoped(view, queryset):
@@ -591,12 +599,37 @@ class MyGradesView(TitlesMixin, ScopedQuerysetMixin, generics.ListAPIView):
         return super().get_queryset().filter(status=GradeStatus.PUBLISHED)
 
 
+def _grade_response(grade: Grade, http_status: int = 200) -> Response:
+    """Grade JSON with ``ETag: "<version>"`` (D35)."""
+    grade = Grade.objects.select_related(*GRADE_SELECT).get(pk=grade.pk)
+    response = Response(s.GradeSerializer(grade, context={"titles": _titles_for([grade])}).data, status=http_status)
+    response["ETag"] = f'"{grade.version}"'
+    return response
+
+
+def _expected_version(request) -> frozenset[int]:
+    """Versions named by ``If-Match`` (D35). Missing or ``*`` gives 428; weak or malformed tags never match
+    (412 when none is a usable strong tag). The grade matches when ANY listed strong tag is its version."""
+    header = request.headers.get("If-Match", "").strip()
+    if not header or header == "*":
+        raise PreconditionRequired()
+    versions = {int(m.group(1)) for part in header.split(",")[:8] if (m := _STRONG_ETAG.fullmatch(part.strip()))}
+    if not versions:
+        raise PreconditionFailed()
+    return frozenset(versions)
+
+
 class GradeDetail(generics.GenericAPIView):
-    """PATCH a DRAFT grade's score (reason required). HoD holds no grade.enter, so cannot reach this."""
+    """GET a grade (with its ETag) / PATCH a DRAFT grade's score (reason and If-Match required).
+    HoD holds no grade.enter, so cannot reach PATCH."""
 
     serializer_class = s.GradeEditSerializer
-    required_permissions = {"PATCH": "grade.enter"}
-    http_method_names = ["patch", "options"]
+    required_permissions = {"GET": "grade.view", "PATCH": "grade.enter"}
+    http_method_names = ["get", "patch", "options"]
+
+    def get(self, request, pk):
+        grade = get_scoped_staff(request.user, Grade, "grade.view", pk=pk)
+        return _grade_response(grade)
 
     def patch(self, request, pk):
         grade = get_scoped_staff(request.user, Grade, "grade.enter", write=True, action="grade.edit",
@@ -605,11 +638,12 @@ class GradeDetail(generics.GenericAPIView):
             record("grade.edit", request=request, object_type="grade", object_id=grade.pk,
                    outcome=Outcome.DENIED)
             raise PublishedImmutable()
+        expected = _expected_version(request)
         data = s.GradeEditSerializer(data=request.data)
         data.is_valid(raise_exception=True)
-        updated = grading.edit_draft(user=request.user, grade_id=grade.pk, request=request, **data.validated_data)
-        updated = Grade.objects.select_related(*GRADE_SELECT).get(pk=updated.pk)
-        return Response(s.GradeSerializer(updated, context={"titles": _titles_for([updated])}).data)
+        updated = grading.edit_draft(user=request.user, grade_id=grade.pk, request=request,
+                                     expected_version=expected, **data.validated_data)
+        return _grade_response(updated)
 
 
 TRANSITION_PERMISSION = {"submit": "grade.enter", "approve": "grade.approve", "publish": "grade.publish"}

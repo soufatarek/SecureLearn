@@ -21,3 +21,31 @@ Rotate at least yearly, and immediately after suspected key exposure.
    to be readable; archive it in Vault with a retire date.
 7. Remove `k1` from the active key set only after the last backup that still contains `k1` data has expired or been
    re-encrypted. Record the rotation in the change log.
+
+
+# Transcript signing key rotation and revocation (D36)
+
+Signed transcripts use their own Ed25519 key, `secrets/transcript_signing_key` (Vault:
+`secret/securelearn/transcript`, field `signing_key`). It is mounted on the backend only and must never equal the
+JWT key; `prod.py` refuses to start otherwise (it compares public keys).
+
+Each issued transcript stores the `kid` (RFC 7638 thumbprint) of the key that signed it. Verification looks the
+`kid` up in the current key plus the retired public keys, and `GET /api/v1/records/transcripts/public-keys/` lists
+all of them.
+
+## Routine rotation (old PDFs must keep verifying)
+
+1. Extract the public half of the current key: `openssl pkey -in secrets/transcript_signing_key -pubout`.
+2. Append that PEM block to `secrets/transcript_previous_public_keys` (Vault: field `previous_public_keys` of
+   `secret/securelearn/transcript`). `prod.py` accepts only Ed25519 public keys and refuses the JWT public key
+   or the new current key in the bundle.
+3. Generate the new key (`openssl genpkey -algorithm ed25519 -out secrets/transcript_signing_key`), restart the
+   backend. New transcripts carry the new `kid`; old ones still verify through the bundle.
+
+## Revocation by kid (key compromise)
+
+Removing a public key from `transcript_previous_public_keys` makes every transcript signed with that `kid` answer
+`valid: false` at the next restart, because the verifier no longer has a key for it. For a compromised
+*current* key: rotate as above but do NOT add the old public key to the bundle. Students re-download a new signed
+PDF. A single transcript is revoked by setting `issued_transcripts.revoked_at` (the only permitted change to that
+table; erasure does this automatically).

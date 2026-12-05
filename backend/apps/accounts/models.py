@@ -1,4 +1,5 @@
-"""Identity tables: users, user_profiles, mfa_factors, sessions, refresh_tokens, password_resets, consents.
+"""Identity tables: users, user_profiles, mfa_factors, mfa_recovery_codes, sessions, refresh_tokens, password_resets,
+consents.
 
 FROZEN by the foundation: builders add views/services, not columns. Schema changes go
 through the architect (see docs/SPEC.md, "Change control").
@@ -129,6 +130,20 @@ class MfaFactor(UUIDModel):
                 name="mfa_factors_webauthn_has_credential",
             ),
         ]
+
+
+class MfaRecoveryCode(UUIDModel):
+    """One single-use MFA recovery code (D37). Only an Argon2id hash is stored; the raw code is shown once."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="recovery_codes")
+    code_hash = models.CharField(max_length=256)  # Argon2id encoded string (RecoveryCodeHasher)
+    used_at = models.DateTimeField(null=True, blank=True)
+
+    rbac = ScopePaths(owner=("user_id",))
+
+    class Meta:
+        db_table = "mfa_recovery_codes"
+        indexes = [models.Index(fields=["user", "used_at"], name="recovery_user_used_idx")]
 
 
 class RevokeReason(models.TextChoices):

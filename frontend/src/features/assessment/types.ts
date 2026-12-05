@@ -120,6 +120,8 @@ export interface Grade {
   status: GradeStatus
   graded_by: string
   approved_by: string | null
+  /** Optimistic-concurrency version (D35): sent back as If-Match when the grade is edited. */
+  version: number
   updated_at: string
 }
 

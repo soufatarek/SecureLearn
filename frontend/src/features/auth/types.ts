@@ -1,6 +1,6 @@
 /** Response shapes of /api/v1/auth/ (docs/SPEC.md 8.1). */
 
-export type MfaMethod = 'totp' | 'webauthn'
+export type MfaMethod = 'totp' | 'webauthn' | 'recovery'
 
 export interface LoginResponse {
   mfa_required: boolean
@@ -35,4 +35,9 @@ export interface ProfileData {
 export interface TotpSetup {
   otpauth_uri: string
   secret: string
+}
+
+export interface RecoveryCodesStatus {
+  remaining: number
+  generated_at: string | null
 }

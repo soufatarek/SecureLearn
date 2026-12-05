@@ -5,11 +5,13 @@ import { MyCertificatesPage } from './MyCertificatesPage'
 import { MyTranscriptPage } from './MyTranscriptPage'
 import { ReportsPage } from './ReportsPage'
 import { StaffTranscriptsPage } from './StaffTranscriptsPage'
+import { VerifyTranscriptPage } from './VerifyTranscriptPage'
 
 export const feature: FeatureModule = {
   name: 'records',
   routes: [
     { path: '/my/transcript', element: <MyTranscriptPage />, access: { anyPermission: ['transcript.view_own'] } },
+    { path: '/verify-transcript', element: <VerifyTranscriptPage />, access: 'public' },
     { path: '/my/certificates', element: <MyCertificatesPage />, access: { anyPermission: ['certificate.view_own'] } },
     { path: '/records/transcripts', element: <StaffTranscriptsPage />, access: { anyPermission: ['transcript.view'] } },
     { path: '/reports', element: <ReportsPage />, access: { anyPermission: ['report.view'] } },
