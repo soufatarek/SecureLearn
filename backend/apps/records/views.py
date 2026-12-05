@@ -89,6 +89,7 @@ def _scoped_offerings(user, perm: str):
 
 
 class ProgressReportView(APIView):
+    paginated = True
     required_permissions = {"GET": "report.view"}
 
     def get(self, request):

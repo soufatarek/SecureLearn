@@ -8,6 +8,7 @@ import logging
 
 import pytest
 from django.core import mail
+from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -106,9 +107,9 @@ def test_lockout_after_five_failures_blocks_even_the_right_password(api_client):
     user.refresh_from_db()
     assert user.failed_logins == 5
     assert user.locked_until and user.locked_until > timezone.now()
-    res = login(api_client)  # correct password, still refused with the generic error
-    assert res.status_code == 400
-    assert res.json()["error"]["code"] == "invalid_credentials"
+    res = login(api_client)  # correct password, still refused: the limiter (D30) answers 429 first
+    assert res.status_code == 429
+    assert res.json()["error"]["code"] == "rate_limited" and res["Retry-After"]
     assert UserSession.objects.filter(user=user).count() == 0
     assert AuditLog.objects.filter(action="auth.lockout").exists()
 
@@ -129,6 +130,7 @@ def test_lock_expires_and_success_clears_counters(api_client):
     for _ in range(5):
         login(api_client, password="wrong-password-123")
     User.objects.filter(pk=user.pk).update(locked_until=timezone.now() - datetime.timedelta(seconds=1))
+    cache.clear()  # the limiter window (D30) has ended as well
     assert login(api_client).status_code == 200
     user.refresh_from_db()
     assert user.failed_logins == 0 and user.locked_until is None
@@ -271,6 +273,7 @@ def test_lookalike_email_never_reaches_the_account(api_client, real, variant):
         login(api_client, email=variant, password="wrong-password-123")
     user.refresh_from_db()
     assert user.failed_logins == 0 and user.locked_until is None  # cannot be used to lock the victim
+    # Only the variant's own pair/account keys are exhausted; the real owner is not collateral damage.
     assert login(api_client, email=real).status_code == 200
 
 

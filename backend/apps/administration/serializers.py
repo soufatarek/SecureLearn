@@ -6,11 +6,12 @@ import datetime
 
 from django.utils import timezone
 from rest_framework import serializers
+from apps.core.serializers import StrictModelSerializer, StrictSerializer
 
 from apps.accounts.models import User, UserProfile, UserStatus
 
 
-class UserSerializer(serializers.ModelSerializer):
+class UserSerializer(StrictModelSerializer):
     last_login_at = serializers.DateTimeField(source="last_login", read_only=True)
 
     class Meta:
@@ -19,14 +20,14 @@ class UserSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class UserLookupSerializer(serializers.ModelSerializer):
+class UserLookupSerializer(StrictModelSerializer):
     class Meta:
         model = User
         fields = ["id", "full_name", "email"]
         read_only_fields = fields
 
 
-class UserCreateSerializer(serializers.Serializer):
+class UserCreateSerializer(StrictSerializer):
     email = serializers.EmailField(max_length=254)
     full_name = serializers.CharField(max_length=200, trim_whitespace=True)
 
@@ -34,7 +35,7 @@ class UserCreateSerializer(serializers.Serializer):
         return value.strip().lower()
 
 
-class UserUpdateSerializer(serializers.Serializer):
+class UserUpdateSerializer(StrictSerializer):
     full_name = serializers.CharField(max_length=200, trim_whitespace=True, required=False)
     status = serializers.ChoiceField(choices=UserStatus.values, required=False)
 
@@ -44,7 +45,7 @@ class UserUpdateSerializer(serializers.Serializer):
         return attrs
 
 
-class ProfileSerializer(serializers.ModelSerializer):
+class ProfileSerializer(StrictModelSerializer):
     """Decrypted sensitive profile. Only served by the audited admin endpoint."""
 
     national_id = serializers.CharField(max_length=64, allow_blank=True, allow_null=True, required=False)

@@ -44,6 +44,9 @@ def _apply_filters(qs, params):
 
 
 class _AuditListView(APIView):
+    paginated = True
+    # Derived from the filter serializer so the two cannot drift ("from_" is public as "from").
+    allowed_query_params = tuple("from" if name == "from_" else name for name in AuditFilterSerializer().fields)
     required_permissions = {"GET": "audit.view"}
     search_action = "audit.search"
     object_type = "audit_log"
@@ -52,7 +55,8 @@ class _AuditListView(APIView):
         return _base_queryset()
 
     def get(self, request):
-        qs = _apply_filters(self.base(), request.query_params)
+        filters = {k: v for k, v in request.query_params.items() if k not in ("page", "page_size")}
+        qs = _apply_filters(self.base(), filters)
         paginator = DefaultPagination()
         page = paginator.paginate_queryset(qs, request, view=self)
         data = AuditLogSerializer(page, many=True).data  # evaluated before the audit row is written

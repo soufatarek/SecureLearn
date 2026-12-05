@@ -18,6 +18,8 @@ ATOMIC_REQUESTS would roll the counters back if an exception escaped the view.
 
 from __future__ import annotations
 
+import logging
+
 from django.conf import settings
 from django.contrib.auth import update_session_auth_hash
 from django.db import transaction
@@ -45,15 +47,19 @@ from apps.accounts.serializers import (
     WebAuthnRegisterSerializer,
     mask_national_id,
 )
+from apps.accounts.services import attempts
 from apps.accounts.services import auth as auth_service
 from apps.accounts.services import mfa as mfa_service
 from apps.accounts.services import enrolment, notifications, passwords
 from apps.accounts.services.sessions import current_session_id, end_session, revoke_user_sessions
 from apps.accounts.throttles import auth_throttle_classes
 from apps.audit.services import Outcome, record
+from apps.core.net import network_prefix
 from apps.core.exceptions import Conflict, error_body
 from apps.rbac.permissions import IsActiveUser
 from apps.rbac.services import describe_access
+
+limiter_logger = logging.getLogger("securelearn.security")
 
 GENERIC_LOGIN_ERROR = "Invalid email or password."
 
@@ -91,6 +97,59 @@ def _reauth_failure(request, user: User, password: str, action: str, object_type
     auth_service.register_failure(user, user.email)
     record(action, request=request, outcome=Outcome.DENIED, object_type=object_type, object_id=object_id)
     return _error(request, "validation_error", "Invalid input.", fields={field: ["Incorrect password."]})
+
+
+def _ip_prefix(request) -> str | None:
+    """Network the limiter keys the client on (IPv4 as-is, IPv6 to its /64), or None with an error log."""
+    prefix = network_prefix(getattr(request, "client_ip", None))
+    if prefix is None:
+        limiter_logger.error("client IP unavailable: IP-based attempt limiter keys skipped")
+    return prefix
+
+
+def _scoped_keys(request, scope: str, email: str | None, account_limit: int, ip_limit: int) -> list[attempts.AttemptKey]:
+    """Account key + IP/account pair (both with backoff) + IP-only (threshold-only, higher limit).
+    Known and unknown e-mails key identically (D30)."""
+    prefix = _ip_prefix(request)
+    keys = []
+    if email is not None:
+        keys.append(attempts.AttemptKey(scope, "account", email, account_limit))
+        if prefix is not None:
+            keys.append(attempts.AttemptKey(scope, "ip_account", f"{prefix}|{email}", account_limit))
+    if prefix is not None:
+        keys.append(attempts.AttemptKey(scope, "ip", prefix, ip_limit, backoff=False))
+    return keys
+
+
+def _login_keys(request, email: str) -> list[attempts.AttemptKey]:
+    return _scoped_keys(request, "login", email, settings.LOGIN_LOCKOUT_THRESHOLD, settings.LOGIN_IP_FAILURE_THRESHOLD)
+
+
+def _blocked_response(request, wait: int | None) -> Response | None:
+    """429 + Retry-After when the limiter says wait, else None. RETURNED, never raised (ATOMIC_REQUESTS)."""
+    if wait is None:
+        return None
+    record("auth.backoff", request=request, outcome=Outcome.DENIED)
+    response = _error(request, "rate_limited", "Too many attempts. Try again later.", http_status=429)
+    response["Retry-After"] = str(wait)
+    return response
+
+
+def _reserve(request, keys) -> Response | None:
+    """Atomically count this attempt; a refusal is the 429 to return (the count is then undone)."""
+    return _blocked_response(request, attempts.reserve(keys))
+
+
+def _check(request, keys) -> Response | None:
+    """Read-only check for steps that are not themselves guesses."""
+    return _blocked_response(request, attempts.retry_after(keys))
+
+
+def _settle_success(keys) -> None:
+    """Success: clear the account and pair keys; the IP-only key is never cleared (an attacker holding
+    one valid account must not wipe their IP counter), the success just does not count against it."""
+    attempts.reset([k for k in keys if k.kind != "ip"])
+    attempts.release([k for k in keys if k.kind == "ip"])
 
 
 class _EnrolmentCodeRace(Exception):
@@ -146,8 +205,14 @@ class LoginView(PublicAuthView):
         password = data.validated_data["password"]
         ip = getattr(request, "client_ip", None)
 
+        keys = _login_keys(request, email)
+        blocked = _reserve(request, keys)  # counts this attempt as a failure until it succeeds
+        if blocked is not None:
+            return blocked
+
         if auth_service.captcha_required(email) and not auth_service.check_captcha(
                 data.validated_data.get("turnstile_token"), ip):
+            attempts.release(keys)  # no credential was tried, so this is not a guess
             record("auth.login", request=request, outcome=Outcome.DENIED)
             return _error(request, "captcha_required", "Please complete the CAPTCHA and try again.",
                           fields={"captcha_required": True})
@@ -163,11 +228,13 @@ class LoginView(PublicAuthView):
 
         methods = sorted({f.type.lower() for f in user.mfa_factors.all()})
         if methods:
+            attempts.release(keys)  # password stage passed; the second factor is what is counted next
             auth_service.begin_preauth(request, user)
             record("auth.login.password", request=request, actor=user, object_type="user", object_id=user.pk)
             return Response({"mfa_required": True, "methods": methods})
 
         auth_service.finish_login(request, user)
+        _settle_success(keys)
         record("auth.login", request=request, actor=user, object_type="user", object_id=user.pk)
         enrol = bool(settings.MFA_REQUIRED_FOR_STAFF and auth_service.is_staff_user(user))
         return Response({"mfa_required": False, "mfa_enrolment_required": enrol})
@@ -182,6 +249,11 @@ class _MfaLoginView(PublicAuthView):
             raise AuthenticationFailed("Sign in again.")
         return user
 
+    def begin(self, request, user: User):
+        """(keys, 429 response or None). The attempt is counted before the code is looked at."""
+        keys = _login_keys(request, user.email)
+        return keys, _reserve(request, keys)
+
     def failed(self, request, user: User) -> Response:
         auth_service.register_failure(user, user.email)
         dropped = auth_service.note_preauth_failure(request)
@@ -195,8 +267,9 @@ class _MfaLoginView(PublicAuthView):
         return _error(request, "invalid_credentials", "Invalid or expired code.",
                       fields={"restart_login": dropped})
 
-    def succeeded(self, request, user: User) -> Response:
+    def succeeded(self, request, user: User, keys) -> Response:
         auth_service.finish_login(request, user)
+        _settle_success(keys)
         enrolment.mark_session_verified(request)  # this session passed a second factor (D26)
         record("auth.mfa", request=request, actor=user, object_type="user", object_id=user.pk)
         record("auth.login", request=request, actor=user, object_type="user", object_id=user.pk)
@@ -206,16 +279,26 @@ class _MfaLoginView(PublicAuthView):
 class LoginTotpView(_MfaLoginView):
     def post(self, request):
         user = self.preauth_user(request)
+        keys, blocked = self.begin(request, user)
+        if blocked is not None:
+            return blocked
         data = TotpCodeSerializer(data=request.data)
-        data.is_valid(raise_exception=True)
+        try:
+            data.is_valid(raise_exception=True)
+        except ValidationError:
+            attempts.release(keys)  # a malformed body is not a guess
+            raise
         if mfa_service.verify_user_totp(user, data.validated_data["code"]) is None:
             return self.failed(request, user)
-        return self.succeeded(request, user)
+        return self.succeeded(request, user, keys)
 
 
 class LoginWebAuthnOptionsView(_MfaLoginView):
     def post(self, request):
         user = self.preauth_user(request)
+        blocked = _check(request, _login_keys(request, user.email))  # not a guess: no reservation
+        if blocked is not None:
+            return blocked
         try:
             options, challenge = mfa_service.authentication_options(user)
         except mfa_service.MfaError:
@@ -227,16 +310,23 @@ class LoginWebAuthnOptionsView(_MfaLoginView):
 class LoginWebAuthnVerifyView(_MfaLoginView):
     def post(self, request):
         user = self.preauth_user(request)
+        keys, blocked = self.begin(request, user)
+        if blocked is not None:
+            return blocked
         data = WebAuthnCredentialSerializer(data=request.data)
-        data.is_valid(raise_exception=True)
-        raw = request.session.pop(auth_service.WEBAUTHN_CHALLENGE_KEY, None)  # one attempt per challenge
-        if not raw:
-            raise ValidationError({"non_field_errors": ["Request passkey options first."]})
+        try:
+            data.is_valid(raise_exception=True)
+            raw = request.session.pop(auth_service.WEBAUTHN_CHALLENGE_KEY, None)  # one attempt per challenge
+            if not raw:
+                raise ValidationError({"non_field_errors": ["Request passkey options first."]})
+        except ValidationError:
+            attempts.release(keys)
+            raise
         try:
             mfa_service.verify_authentication(user, data.validated_data["credential"], base64url_to_bytes(raw))
         except (mfa_service.MfaError, ValueError):
             return self.failed(request, user)
-        return self.succeeded(request, user)
+        return self.succeeded(request, user, keys)
 
 
 # --------------------------------------------------------------------------- logout / me / profile
@@ -315,6 +405,11 @@ class PasswordResetRequestView(PublicAuthView):
         data = PasswordResetRequestSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         email = User.objects.normalize_email(data.validated_data["email"])
+        keys = _scoped_keys(request, "reset", email, settings.RESET_REQUESTS_PER_WINDOW,
+                            settings.RESET_IP_REQUESTS_PER_WINDOW)
+        blocked = _reserve(request, keys)  # every request counts, known address or not
+        if blocked is not None:
+            return blocked
         user = User.objects.filter(email=email, status=UserStatus.ACTIVE).first()
         if user is not None:
             notifications.enqueue_reset_email(user.pk)  # task mints the token; nothing secret in the queue
@@ -326,11 +421,21 @@ class PasswordResetConfirmView(PublicAuthView):
     def post(self, request):
         data = PasswordResetConfirmSerializer(data=request.data)
         data.is_valid(raise_exception=True)
+        ip_keys = _scoped_keys(request, "reset_confirm", None, 0, settings.RESET_CONFIRM_FAILURE_THRESHOLD)
+        blocked = _reserve(request, ip_keys)  # token guesses are counted up front
+        if blocked is not None:
+            return blocked
         try:
             user = passwords.consume_reset_token(data.validated_data["token"], data.validated_data["new_password"])
-        except ValidationError:
+        except ValidationError as exc:
+            # Only a bad token is a guess; a weak new password (token is valid, not burnt) is not.
+            if not (isinstance(exc.detail, dict) and "token" in exc.detail):
+                attempts.release(ip_keys)
             record("auth.password_reset.confirm", request=request, outcome=Outcome.DENIED)
             raise
+        attempts.release(ip_keys)
+        # The owner proved control of the mailbox: lift their login backoff (the IP-only key stays).
+        attempts.reset([k for k in _login_keys(request, user.email) if k.kind != "ip"])
         revoke_user_sessions(user)
         auth_service.clear_failures(user)
         notifications.enqueue_security_email(user.pk, "password_changed")

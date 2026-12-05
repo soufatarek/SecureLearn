@@ -29,6 +29,7 @@ from apps.assessment.models import (
 )
 from apps.audit.services import Outcome, record
 from apps.core.exceptions import error_body
+from apps.core.params import enum_param
 from apps.rbac.permissions import ScopedQuerysetMixin, required_for
 from apps.rbac.services import has_permission, require, scope_filter, target_for
 
@@ -399,6 +400,7 @@ GRADE_SELECT = ("enrolment__user", "enrolment__offering__course")
 
 class GradebookView(OfferingNestedMixin, TitlesMixin, ScopedQuerysetMixin, generics.ListCreateAPIView):
     """GET scoped gradebook / POST enter a DRAFT grade."""
+    allowed_query_params = ("status",)
 
     serializer_class = s.GradeSerializer
     queryset = Grade.objects.select_related(*GRADE_SELECT).order_by("enrolment__user__full_name", "assessment_type", "id")
@@ -408,8 +410,8 @@ class GradebookView(OfferingNestedMixin, TitlesMixin, ScopedQuerysetMixin, gener
     def get_queryset(self):
         self.get_offering()
         qs = super().get_queryset().filter(enrolment__offering_id=self.kwargs["offering_id"])
-        wanted = self.request.query_params.get("status")
-        if wanted in GradeStatus.values:
+        wanted = enum_param(self.request, "status", GradeStatus.values)
+        if wanted:
             qs = qs.filter(status=wanted)
         return qs
 
@@ -426,6 +428,7 @@ class GradebookView(OfferingNestedMixin, TitlesMixin, ScopedQuerysetMixin, gener
 
 class GradeQueueView(TitlesMixin, ScopedQuerysetMixin, generics.ListAPIView):
     """Grades in scope across offerings (HoD approval queue: ?status=SUBMITTED)."""
+    allowed_query_params = ("status",)
 
     serializer_class = s.GradeSerializer
     queryset = Grade.objects.select_related(*GRADE_SELECT).order_by("updated_at", "id")
@@ -433,8 +436,8 @@ class GradeQueueView(TitlesMixin, ScopedQuerysetMixin, generics.ListAPIView):
 
     def get_queryset(self):
         qs = super().get_queryset()  # scope_filter already drops offerings the caller studies in (D25)
-        wanted = self.request.query_params.get("status")
-        if wanted in GradeStatus.values:
+        wanted = enum_param(self.request, "status", GradeStatus.values)
+        if wanted:
             qs = qs.filter(status=wanted)
         return qs
 
@@ -555,6 +558,7 @@ class GradeHistoryView(generics.ListAPIView):
 
 # =========================================================================== appeals / corrections
 class GradeRequestListCreate(ScopedQuerysetMixin, generics.ListCreateAPIView):
+    allowed_query_params = ("status",)
     serializer_class = s.GradeRequestSerializer
     queryset = (GradeChangeRequest.objects
                 .select_related("grade__enrolment__user", "grade__enrolment__offering__course", "requested_by")
@@ -566,8 +570,8 @@ class GradeRequestListCreate(ScopedQuerysetMixin, generics.ListCreateAPIView):
 
     def get_queryset(self):
         qs = super().get_queryset()
-        wanted = self.request.query_params.get("status")
-        if wanted in ("OPEN", "APPROVED", "REJECTED"):
+        wanted = enum_param(self.request, "status", ("OPEN", "APPROVED", "REJECTED"))
+        if wanted:
             qs = qs.filter(status=wanted)
         return qs
 

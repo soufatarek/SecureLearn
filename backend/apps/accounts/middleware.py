@@ -1,6 +1,6 @@
-"""Enforces session revocation and the 12-hour absolute session lifetime.
+"""Enforces session revocation and the 8-hour absolute session lifetime.
 
-Idle timeout (30 min) is SESSION_COOKIE_AGE with SESSION_SAVE_EVERY_REQUEST.
+Idle timeout (15 min) is SESSION_COOKIE_AGE with SESSION_SAVE_EVERY_REQUEST.
 A session not created through services.sessions.start_session() is rejected.
 """
 

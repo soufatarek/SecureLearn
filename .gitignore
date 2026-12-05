@@ -20,3 +20,11 @@ frontend/dist/
 .idea/
 .DS_Store
 Thumbs.db
+# AI assistant / agent tooling (local only)
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+.codex/
+.mcp.json
+.claude-mem/

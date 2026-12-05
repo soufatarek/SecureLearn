@@ -37,9 +37,10 @@ def test_consent_grant_and_withdraw(world, client_for):
 
 def test_dsr_create_limit_and_ownership(world, client_for):
     client = client_for(world.student)
+    assert client.post(reverse("privacy:dsr"), {"type": "ACCESS", "details": "please",
+                                                "user": str(world.student_other.pk)}).status_code == 400  # D31
     for _ in range(3):
-        res = client.post(reverse("privacy:dsr"), {"type": "ACCESS", "details": "please",
-                                                   "user": str(world.student_other.pk)})
+        res = client.post(reverse("privacy:dsr"), {"type": "ACCESS", "details": "please"})
         assert res.status_code == 201
     assert client.post(reverse("privacy:dsr"), {"type": "ACCESS"}).status_code == 409
     assert client.post(reverse("privacy:dsr"), {"type": "NOPE"}).status_code == 400

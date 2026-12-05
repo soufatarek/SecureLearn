@@ -121,6 +121,7 @@ class FacultyViewSet(ReferenceViewSet):
 
 
 class DepartmentViewSet(ReferenceViewSet):
+    allowed_query_params = ("faculty",)
     serializer_class = DepartmentSerializer
     queryset = Department.objects.select_related("faculty").order_by("name", "id")
     manage_permission = "department.manage"
@@ -136,6 +137,7 @@ class DepartmentViewSet(ReferenceViewSet):
 
 
 class ProgrammeViewSet(ReferenceViewSet):
+    allowed_query_params = ("department",)
     serializer_class = ProgrammeSerializer
     queryset = Programme.objects.select_related("department").order_by("name", "id")
     manage_permission = "programme.manage"
@@ -152,6 +154,7 @@ class ProgrammeViewSet(ReferenceViewSet):
 
 
 class CourseViewSet(ReferenceViewSet):
+    allowed_query_params = ("department",)
     serializer_class = CourseSerializer
     queryset = Course.objects.select_related("department").order_by("code")
     manage_permission = "course.manage"
@@ -190,6 +193,7 @@ class TermViewSet(ReferenceViewSet):
 
 # --------------------------------------------------------------------------- offerings
 class OfferingViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
+    allowed_query_params = ("term", "course", "status",)
     serializer_class = OfferingSerializer
     queryset = CourseOffering.objects.select_related("course__department", "term").order_by(
         "-term__start_date", "course__code", "section", "id")
@@ -242,6 +246,8 @@ class OfferingViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
 
 # --------------------------------------------------------------------------- enrolments
 class OfferingEnrolmentsView(APIView):
+    paginated = True
+    allowed_query_params = ("status", "role",)
     required_permissions = {"GET": "enrolment.view", "POST": "enrolment.manage"}
 
     def get(self, request, offering_id):
@@ -310,6 +316,7 @@ def _instructor_rows(offering):
 
 
 class OfferingInstructorsView(APIView):
+    paginated = True
     required_permissions = {"GET": ("instructor.assign", "offering.view"),
                             "POST": ("instructor.assign", "offering.manage")}
 

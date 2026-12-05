@@ -8,9 +8,11 @@ import uuid
 
 from django.conf import settings
 from django.http import JsonResponse
+from rest_framework.mixins import ListModelMixin
 
 from .context import reset_context, set_context
 from .db import clear_rls_user, set_rls_user
+from .exceptions import error_body
 
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 
@@ -108,3 +110,36 @@ class DatabaseUserContextMiddleware:
             if user_id:
                 clear_rls_user()
             reset_context(token)
+
+
+class QueryParamAllowlistMiddleware:
+    """Rejects query parameters a view does not declare, and repeated parameters (D31, M05-02).
+
+    Views declare ``allowed_query_params``; list views also accept ``page`` and ``page_size``.
+    Runs before authentication on purpose: the answer depends only on the URL and leaks nothing.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        return self.get_response(request)
+
+    def process_view(self, request, view_func, view_args, view_kwargs):
+        if not request.path.startswith("/api/"):
+            return None
+        cls = getattr(view_func, "cls", None) or getattr(view_func, "view_class", None)
+        allowed = set(getattr(cls, "allowed_query_params", ()))
+        if (isinstance(cls, type) and issubclass(cls, ListModelMixin)) or getattr(cls, "paginated", False):
+            allowed |= {"page", "page_size"}
+        problems = {}
+        for key in request.GET:
+            if key not in allowed:
+                problems[key] = ["Unknown query parameter."]
+            elif len(request.GET.getlist(key)) > 1:
+                problems[key] = ["Repeated query parameter."]
+        if problems:
+            return JsonResponse(
+                error_body("validation_error", "Invalid input.", getattr(request, "request_id", None), problems),
+                status=400)
+        return None

@@ -113,9 +113,15 @@ def test_student_assignment_visibility_follows_enrolment(world, client_for, assi
 
 # =========================================================================== submissions
 def test_submission_sanitised_server_time_and_not_late(world, client_for, assignment_cs):
-    r = client_for(world.student).put(url(f"assignments/{assignment_cs.pk}/submission/"), {
-        "answer_html": '<p onclick="x()">hello</p><script>alert(1)</script>',
-        "submitted_at": "2000-01-01T00:00:00Z", "is_late": True, "student": str(world.student_other.pk)})
+    target = url(f"assignments/{assignment_cs.pk}/submission/")
+    # WP1 (D31): server-controlled keys in the body are rejected outright, not silently ignored.
+    r = client_for(world.student).put(target, {
+        "answer_html": "x", "submitted_at": "2000-01-01T00:00:00Z", "is_late": True,
+        "student": str(world.student_other.pk)})
+    assert r.status_code == 400
+    assert set(r.json()["error"]["fields"]) == {"submitted_at", "is_late", "student"}
+    assert not Submission.objects.exists()
+    r = client_for(world.student).put(target, {"answer_html": '<p onclick="x()">hello</p><script>alert(1)</script>'})
     assert r.status_code == 201, r.content
     data = r.json()
     assert "script" not in data["answer_html_sanitised"] and "onclick" not in data["answer_html_sanitised"]
@@ -526,8 +532,10 @@ def test_hod_queue_lists_submitted_in_scope_only(world, client_for):
 def test_appeal_decided_updates_score_with_history_and_audit(world, client_for):
     gid = full_publish(world, client_for)
     student, hod = client_for(world.student), client_for(world.hod_cs)
+    assert student.post(url("grade-requests/"), {"grade_id": gid, "kind": "APPEAL", "reason": "x",
+                                                 "requested_by": str(world.hod_cs.pk)}).status_code == 400  # D31
     r = student.post(url("grade-requests/"), {"grade_id": gid, "kind": "APPEAL", "reason": "Marking error",
-                                              "proposed_score": "99", "requested_by": str(world.hod_cs.pk)})
+                                              "proposed_score": "99"})
     assert r.status_code == 201, r.content
     req = GradeChangeRequest.objects.get(pk=r.json()["id"])
     assert req.requested_by_id == world.student.pk and req.proposed_score is None

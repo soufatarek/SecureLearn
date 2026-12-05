@@ -53,6 +53,7 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "apps.accounts.middleware.SessionPolicyMiddleware",
+    "apps.core.middleware.QueryParamAllowlistMiddleware",
     "apps.core.middleware.DatabaseUserContextMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -144,9 +145,9 @@ RETENTION_MAX_PER_RUN = int(os.environ.get("RETENTION_MAX_PER_RUN", "100"))  # l
 
 SESSION_ENGINE = "django.contrib.sessions.backends.cache"
 SESSION_COOKIE_NAME = "sl_session"
-SESSION_COOKIE_AGE = 30 * 60  # 30 idle minutes...
+SESSION_COOKIE_AGE = 15 * 60  # 15 idle minutes (SRS M06-06, D29)...
 SESSION_SAVE_EVERY_REQUEST = True  # ...sliding window
-SESSION_ABSOLUTE_TIMEOUT_SECONDS = 12 * 60 * 60  # enforced by SessionPolicyMiddleware
+SESSION_ABSOLUTE_TIMEOUT_SECONDS = 8 * 60 * 60  # 8 h absolute (D29); enforced by SessionPolicyMiddleware
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Strict"
 SESSION_COOKIE_SECURE = True
@@ -162,7 +163,7 @@ CSRF_FAILURE_VIEW = "apps.core.views.csrf_failure"
 
 # --- Passwords (NIST SP 800-63B) ----------------------------------------------
 PASSWORD_HASHERS = [
-    "django.contrib.auth.hashers.Argon2PasswordHasher",  # Argon2id
+    "apps.accounts.hashers.SecureLearnArgon2PasswordHasher",  # Argon2id m=64 MiB, t=3, p=4 (D28)
     "django.contrib.auth.hashers.PBKDF2PasswordHasher",  # verify-only fallback; upgraded on login
 ]
 AUTH_PASSWORD_VALIDATORS = [
@@ -182,6 +183,14 @@ AUTHENTICATION_BACKENDS = ["django.contrib.auth.backends.ModelBackend"]
 LOGIN_LOCKOUT_THRESHOLD = 5
 LOGIN_LOCKOUT_WINDOW_SECONDS = 15 * 60
 LOGIN_CAPTCHA_THRESHOLD = 3
+LOGIN_BACKOFF_BASE_SECONDS = 1  # attempt limiter (D30): wait base * 2**(n-1) s after the n-th failure
+LOGIN_BACKOFF_MAX_SECONDS = 900
+# D30 amendment: 5 failures per IP+account pair and per account (with backoff); the IP-only counter is
+# threshold-only and much higher so one attacker cannot lock a whole NAT'd campus out.
+LOGIN_IP_FAILURE_THRESHOLD = int(os.environ.get("LOGIN_IP_FAILURE_THRESHOLD", "50"))
+RESET_REQUESTS_PER_WINDOW = 5  # per account and per IP+account pair
+RESET_IP_REQUESTS_PER_WINDOW = int(os.environ.get("RESET_IP_REQUESTS_PER_WINDOW", "50"))
+RESET_CONFIRM_FAILURE_THRESHOLD = 5  # invalid/expired tokens per IP
 PASSWORD_RESET_TTL_SECONDS = 15 * 60
 MFA_PREAUTH_TTL_SECONDS = 5 * 60  # password passed, second factor pending
 TURNSTILE_SECRET_KEY = get_secret("TURNSTILE_SECRET_KEY")  # Docker secret turnstile_secret_key / Vault
@@ -211,7 +220,7 @@ EXPORT_MASS_ROW_THRESHOLD = 1000  # exports above this raise a "export.mass" sec
 
 # --- Security headers --------------------------------------------------------
 SECURE_CONTENT_TYPE_NOSNIFF = True
-SECURE_REFERRER_POLICY = "same-origin"
+SECURE_REFERRER_POLICY = "no-referrer"  # D27; the SPA overrides per fetch for its own /api/v1 calls
 SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 X_FRAME_OPTIONS = "DENY"
 SECURE_HSTS_SECONDS = 31536000

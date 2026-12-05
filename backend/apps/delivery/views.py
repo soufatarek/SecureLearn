@@ -19,6 +19,7 @@ from apps.academics.models import CourseOffering, Enrolment
 from apps.accounts.models import User, UserStatus
 from apps.audit.services import Outcome, record
 from apps.core.exceptions import Conflict
+from apps.core.params import enum_param
 from apps.rbac import services as rbac
 from apps.rbac.permissions import IsActiveUser, ScopedPermission
 
@@ -56,6 +57,7 @@ def _public_announcements():
 # ------------------------------------------------------------------ public announcements
 class PublicAnnouncementListView(APIView):
     """PUBLIC (reviewed exception): university-wide announcements, no personal data."""
+    paginated = True
 
     permission_classes = [AllowAny]
 
@@ -103,6 +105,7 @@ class PublicAnnouncementDetailView(APIView):
 
 # ------------------------------------------------------------------ modules
 class ModuleListCreateView(APIView):
+    paginated = True
     required_permissions = {"GET": MODULE_VIEW, "POST": "content.manage"}
 
     def get(self, request, offering_id):
@@ -154,6 +157,7 @@ class ModuleDetailView(APIView):
 
 # ------------------------------------------------------------------ content items
 class ItemListCreateView(APIView):
+    paginated = True
     required_permissions = {"GET": MODULE_VIEW, "POST": "content.manage"}
 
     def get(self, request, module_id):
@@ -202,6 +206,7 @@ class ItemDetailView(APIView):
 
 # ------------------------------------------------------------------ course announcements
 class AnnouncementListCreateView(APIView):
+    paginated = True
     required_permissions = {"GET": ANNOUNCE_VIEW, "POST": "announcement.manage"}
 
     def get(self, request, offering_id):
@@ -248,6 +253,7 @@ class AnnouncementDetailView(APIView):
 
 # ------------------------------------------------------------------ forum
 class ForumListCreateView(APIView):
+    paginated = True
     required_permissions = {"GET": FORUM_VIEW, "POST": FORUM_POST}
 
     @property
@@ -296,6 +302,8 @@ class ForumDetailView(APIView):
 
 # ------------------------------------------------------------------ messages (SELF reads, message.send writes)
 class MessageListCreateView(APIView):
+    allowed_query_params = ("box",)
+    paginated = True
     required_permissions = {"POST": "message.send"}
     BOXES = ("inbox", "sent")
 
@@ -310,9 +318,7 @@ class MessageListCreateView(APIView):
         return "message" if request is not None and request.method == "POST" else None
 
     def get(self, request):
-        box = request.query_params.get("box", "inbox")
-        if box not in self.BOXES:
-            raise ValidationError({"box": ["Must be 'inbox' or 'sent'."]})
+        box = enum_param(request, "box", self.BOXES) or "inbox"
         qs = Message.objects.filter(recipient=request.user) if box == "inbox" else Message.objects.filter(
             author=request.user)
         qs = qs.select_related("author", "recipient").order_by("-created_at", "id")
@@ -347,6 +353,8 @@ class MessageContactsView(APIView):
 
 # ------------------------------------------------------------------ attendance
 class AttendanceView(APIView):
+    allowed_query_params = ("session_date",)
+    paginated = True
     required_permissions = {"GET": ("attendance.view", "attendance.view_own"), "POST": "attendance.manage"}
 
     def get(self, request, offering_id):

@@ -9,6 +9,7 @@ DEBUG = False
 SECRET_KEY = "test-only-secret-key-not-for-production-0123456789abcdef"  # nosec - test settings only
 PASSWORD_HASHERS = ["apps.core.testing.FastArgon2PasswordHasher"]
 HIBP_ENABLED = False
+LOGIN_BACKOFF_BASE_SECONDS = 0  # exponential backoff (D30) off by default; the limiter tests turn it on
 MFA_REQUIRED_FOR_STAFF = False  # the world fixture's staff have no factors; enforcement has its own test
 SESSION_COOKIE_SECURE = False
 CSRF_COOKIE_SECURE = False

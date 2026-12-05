@@ -46,6 +46,8 @@ async function getCsrfToken(): Promise<string> {
   if (csrfToken) return csrfToken
   csrfPromise ??= fetch(`${API_BASE}/csrf/`, {
     credentials: 'same-origin',
+    // D27: the site-wide policy is no-referrer; first-party /api/v1 calls send our own origin so Django's CSRF check passes.
+    referrerPolicy: 'strict-origin',
     headers: { Accept: 'application/json' },
     cache: 'no-store',
   })
@@ -95,6 +97,8 @@ export async function apiRequest<T>(
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       credentials: 'same-origin',
+      // D27: see the CSRF bootstrap fetch above.
+      referrerPolicy: 'strict-origin',
       cache: 'no-store',
       redirect: 'error',
       signal: options.signal,

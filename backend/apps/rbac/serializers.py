@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from django.utils import timezone
 from rest_framework import serializers
+from apps.core.serializers import StrictModelSerializer, StrictSerializer
 
 from .models import RoleCode, ScopeType, UserRole
 
 
-class GrantSerializer(serializers.ModelSerializer):
+class GrantSerializer(StrictModelSerializer):
     """Read-only view of a grant. Never accepts input (grants are created by GrantCreateSerializer)."""
 
     user_id = serializers.UUIDField(read_only=True)
@@ -28,7 +29,7 @@ class GrantSerializer(serializers.ModelSerializer):
         return obj.is_active_at()
 
 
-class GrantCreateSerializer(serializers.Serializer):
+class GrantCreateSerializer(StrictSerializer):
     """Input for POST /rbac/grants/. ``granted_by`` and ``valid_from`` are server-set (R-OWNER, R-TIME)."""
 
     user_id = serializers.UUIDField()
@@ -49,7 +50,7 @@ class GrantCreateSerializer(serializers.Serializer):
         return attrs
 
 
-class ReviewItemSerializer(serializers.Serializer):
+class ReviewItemSerializer(StrictSerializer):
     """Output row of the termly access review (built from annotated dicts, never from user input)."""
 
     id = serializers.UUIDField()
