@@ -76,6 +76,7 @@ Each item is deliberate. Do not "fix" these back without an architect decision.
 | D39 | **Demo tooling gate.** `DEMO_TOOLS_ENABLED` is True only in `dev.py`, `test.py` and the new `demo.py`, and is hard-coded False in `prod.py`. `demo.py` = prod settings + the flag, and refuses to load unless `FRONTEND_ORIGIN`'s host is `localhost` or `127.0.0.1`. Demo commands check the flag **and** the host again. | Constraint 4 (deterministic seed) without a password-less backdoor on a real deployment. The local Docker stack runs prod settings, so a separate module is needed. |
 | D40 | **OpenAPI is generated offline** (drf-spectacular in requirements-dev only, `config/settings/schema.py`). No schema URL is served in any environment. | Constraint 4 without publishing an attack map. |
 | D41 | **DAST-only setting:** under `demo.py` only, `DEMO_JWT_ACCESS_TTL_SECONDS` (up to 3600) replaces the access-token TTL so one ZAP active scan stays authenticated. `prod.py` never reads it and caps `JWT_ACCESS_TTL_SECONDS` at 900. | ZAP cannot run the refresh rotation itself. Recorded as a test-environment deviation in the evidence. |
+| D43 | **M07-02: free text about a student's grade is column-encrypted; numeric scores stay plaintext.** `grade_change_requests.reason/decision_note` and `grade_history.reason` are `EncryptedTextField` (`*_enc` BYTEA, AES-256-GCM, AAD `table.column|pk`, existing rotation; `grade_history` rotation must run as the table owner through the `migrate` service). Rule **R-ENCRYPT-FREETEXT**: any future free-text field about a student's conduct, health, circumstances or a grade decision must be an `EncryptedTextField`. Numeric scores stay `NUMERIC` (SQL aggregates and CHECKs); RLS on `grades` is not claimed (residual risk 13). **Backups:** the migration rewrites both tables (`CLUSTER`) so the dropped plaintext columns are physically gone from the live database, but WAL archives and base backups taken before the rewrite still hold the plaintext; they age out with the 35-day backup retention (key-rotation and backup-restore procedures unchanged). | Free text can hold special-category data and is never aggregated; scores are. |
 
 ---------------------------------------------------------------------------------------------------
 
@@ -442,8 +443,8 @@ FKs to users use `ON DELETE PROTECT` (users are soft-deleted / anonymised, never
 | questions | id, quiz_id, type, body, options (E3), answer_key_enc | type enum; MCQ needs options |
 | quiz_attempts | id, quiz_id, student_id, started_at, answers_json, score, submitted_at (E4) | (quiz, student) unique; score ≥ 0; **RLS** |
 | grades | id, enrolment_id, assessment_type, assessment_id, score, status, graded_by, approved_by, rubric_scores (E5, JSONB), version (D35) | approved_by ≠ graded_by; APPROVED/PUBLISHED need approver; score ≥ 0; (enrolment, type, assessment) unique |
-| grade_history | id, grade_id, old_score, new_score, changed_by, reason, changed_at | reason ≠ ''; **insert-only** |
-| grade_change_requests (E1) | id, grade_id, kind, requested_by, reason, proposed_score, status, decided_by, decided_at, decision_note | decided_by ≠ requested_by; OPEN ⇔ decided_by NULL; reason ≠ '' |
+| grade_history | id, grade_id, old_score, new_score, changed_by, reason_enc (BYTEA, encrypted), changed_at | reason_enc NOT NULL; **insert-only** |
+| grade_change_requests (E1) | id, grade_id, kind, requested_by, reason_enc, proposed_score, status, decided_by, decided_at, decision_note_enc (BYTEA, encrypted, NULL when empty) | decided_by ≠ requested_by; OPEN ⇔ decided_by NULL; reason_enc NOT NULL |
 | issued_transcripts (records) | id, student_id, payload (canonical JSON text, the signed bytes), sha256, signature (base64url), kid, issued_at, revoked_at | student FK PROTECT; rows are never edited except `revoked_at` |
 | audit_logs (audit) | id, ts, actor_id, actor_role, action, object_type, object_id, ip, outcome, prev_hash, hash | outcome enum; hash unique; **insert-only** |
 | data_subject_requests (E2, privacy) | id, user_id, type, status, details, handled_by, completed_at, handler_note | handled_by ≠ user_id; enums |
@@ -741,6 +742,8 @@ Approved changes to FROZEN files (owner approval required; record each here):
 * 2026-12-05 WP5 `backend/apps/core/management/commands/seed_demo.py`, `backend/apps/core/demo.py`, new `demo_guard.py`, `seed_loadtest.py`, `mint_loadtest_sessions.py`; `backend/apps/accounts/services/device.py`: `device_hash_for(ua, ip)`.
 * 2026-12-05 WP5 `backend/requirements-dev.txt`: drf-spectacular 0.30.0 (dev only).
 * 2026-12-05 WP5 `docker-compose.yml`, `deploy/**`: `deploy/nginx/rate-limits.conf` split out, `deploy/loadtest/`, `deploy/compose/loadtest.yml` (k6 service), AES256 pin in `deploy/backup/common.sh` and its check in `restore.sh`, EXIT-trap cleanup in `restore.sh`.
+* 2026-12-05 WP6 new top-level `security-tests/` (pytest DAST suite, ZAP plan, `run_dast.sh`) and `deploy/compose/dast.yml` (demo settings plus `DEMO_JWT_ACCESS_TTL_SECONDS`, D41). `docker-compose.yml` is unchanged.
+* 2026-12-05 WP7b (SRS conformance, D43) `backend/apps/assessment/models.py` (+ new `migrations/0005_encrypt_grade_free_text.py`): grade free text encrypted; `backend/apps/core/management/commands/rotate_field_keys.py`: insert-only trigger handling; `backend/apps/rbac/catalogue.py` (B101 only); `backend/apps/accounts/models.py` and `backend/apps/accounts/services/sessions.py` (one `# nosec B105` comment each); `backend/apps/core/tests/test_postgres_controls.py` (line 118 only), new `backend/apps/core/tests/test_crypto_grade_text.py`.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -833,7 +836,7 @@ npm run dev                                        # http://localhost:5173, prox
 ```
 
 OpenAPI (D40, offline only): `cd backend && DJANGO_SETTINGS_MODULE=config.settings.schema .venv/Scripts/python manage.py spectacular --file ../docs/api/openapi.yaml --validate`;
-Postman and load test: `docs/api/README.md`, `loadtest/README.md`. Top-level quick start: `README.md`.
+Postman and load test: `docs/api/README.md`, `loadtest/README.md`. DAST (pytest suite and authenticated ZAP scan, load-test project only): `security-tests/README.md`, `sh security-tests/run_dast.sh`. Top-level quick start: `README.md`.
 
 Other commands: `manage.py sync_rbac`, `manage.py verify_audit_chain [--anchor <json|file>]`,
 `manage.py anchor_audit_chain` (also run hourly by Celery beat), `manage.py generate_keys`,
@@ -872,3 +875,4 @@ backups, Turnstile keys): `docs/ops/`.
     exists (`docs/ops/deploy.md`).
 11. The TOTP enrolment path has not been browser-tested; only passkey enrolment and sign-in were (1 December 2026
     retest, `hod_cs` and `sysadmin`).
+* Dynamic testing (WP6): the DAST suite and the authenticated ZAP active scan ran against the isolated load-test project with `DEMO_JWT_ACCESS_TTL_SECONDS=3600` (D41), not against production settings or the live site; refresh, logout and session-management endpoints are excluded from the scan (rotation would end it), so those are covered only by the pytest checks. Uploads were exercised without ClamAV (files stay PENDING). Evidence: `docs/evidence/dast/2026-12-05/`, `docs/evidence/loadtest/2026-12-05/`.

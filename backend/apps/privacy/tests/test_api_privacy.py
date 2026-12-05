@@ -213,3 +213,28 @@ def test_data_export_throttle_is_per_user_not_per_ip(world, client_for, monkeypa
     assert [first.post(url, {"password": PW}).status_code for _ in range(3)] == [200, 200, 429]
     assert second.post(url, {"password": PW}).status_code == 200  # own bucket, not the shared IP's
     cache.clear()
+
+
+def test_data_export_includes_own_grade_appeals_only(world, client_for):
+    from apps.assessment.tests.grade_text_helpers import make_grade
+    from apps.assessment.models import GradeChangeRequest
+
+    _export_world(world)
+    grade = make_grade(world)
+    GradeChangeRequest.objects.create(grade=grade, kind="APPEAL", requested_by=world.student,
+                                      reason="my appeal reason", status="REJECTED", decided_by=world.hod_cs,
+                                      decision_note="the decision note")
+    GradeChangeRequest.objects.create(grade=grade, kind="CORRECTION", requested_by=world.instructor_cs,
+                                      reason="someone else's request", proposed_score=3)
+    res = client_for(world.student).post(reverse("privacy:export"), {"password": PW})
+    assert res.status_code == 200
+    rows = res.data["grade_requests"]
+    assert len(rows) == 1 and rows[0]["reason"] == "my appeal reason"
+    assert rows[0]["decision_note"] == "the decision note"
+    assert "someone else's request" not in str(res.data)
+    # the instructor's own export must not carry their correction request about the student's grade
+    from apps.privacy.services import build_export
+
+    staff = build_export(world.instructor_cs)  # service level: the view adds only step-up auth and the MFA gate
+    assert staff["grade_requests"] == []
+    assert "someone else's request" not in str(staff)

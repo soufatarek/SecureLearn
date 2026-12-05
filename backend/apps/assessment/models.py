@@ -7,7 +7,7 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
-from apps.core.fields import EncryptedJSONField, SanitisedHTMLField
+from apps.core.fields import EncryptedJSONField, EncryptedTextField, SanitisedHTMLField
 from apps.core.models import InsertOnlyModelMixin, UUIDModel, enum_check
 from apps.core.sanitiser import PROFILE_RICH
 from apps.core.scoping import via_offering
@@ -228,7 +228,7 @@ class GradeHistory(InsertOnlyModelMixin, UUIDModel):
     new_score = models.DecimalField(**SCORE)
     changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+",
                                    db_column="changed_by")
-    reason = models.TextField()
+    reason = EncryptedTextField(db_column="reason_enc")  # encrypted free text (M07-02, D43)
     changed_at = models.DateTimeField(default=timezone.now)
 
     rbac = via_offering("grade__enrolment__offering")
@@ -236,7 +236,8 @@ class GradeHistory(InsertOnlyModelMixin, UUIDModel):
     class Meta:
         db_table = "grade_history"
         ordering = ["changed_at"]
-        constraints = [models.CheckConstraint(condition=~models.Q(reason=""), name="grade_history_reason_required")]
+        constraints = [models.CheckConstraint(condition=models.Q(reason__isnull=False),
+                                                   name="grade_history_reason_required")]
 
 
 class GradeRequestKind(models.TextChoices):
@@ -257,13 +258,13 @@ class GradeChangeRequest(UUIDModel):
     kind = models.CharField(max_length=16, choices=GradeRequestKind.choices)
     requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+",
                                      db_column="requested_by")
-    reason = models.TextField()
+    reason = EncryptedTextField(db_column="reason_enc")  # encrypted free text (M07-02, D43)
     proposed_score = models.DecimalField(**SCORE, null=True, blank=True)
     status = models.CharField(max_length=16, choices=GradeRequestStatus.choices, default=GradeRequestStatus.OPEN)
     decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
                                    related_name="+", db_column="decided_by")
     decided_at = models.DateTimeField(null=True, blank=True)
-    decision_note = models.TextField(blank=True, default="")
+    decision_note = EncryptedTextField(db_column="decision_note_enc")  # NULL when empty (M07-02, D43)
 
     rbac = via_offering("grade__enrolment__offering", owner=("requested_by_id",))
 
@@ -274,7 +275,8 @@ class GradeChangeRequest(UUIDModel):
             enum_check("status", GradeRequestStatus, "grade_requests_status_valid"),
             models.CheckConstraint(condition=~models.Q(decided_by=models.F("requested_by")),
                                    name="grade_requests_decider_not_requester"),
-            models.CheckConstraint(condition=~models.Q(reason=""), name="grade_requests_reason_required"),
+            models.CheckConstraint(condition=models.Q(reason__isnull=False),
+                                   name="grade_requests_reason_required"),
             models.CheckConstraint(
                 condition=(models.Q(status=GradeRequestStatus.OPEN, decided_by__isnull=True)
                            | (~models.Q(status=GradeRequestStatus.OPEN) & models.Q(decided_by__isnull=False))),

@@ -103,7 +103,7 @@ def issue_tokens(session_row: UserSession, *, generation: int):
 
 
 def token_payload(issued) -> dict:
-    return {"access_token": issued.token, "token_type": "Bearer", "expires_in": issued.expires_in}
+    return {"access_token": issued.token, "token_type": "Bearer", "expires_in": issued.expires_in}  # nosec B105 -- OAuth token_type, not a secret
 
 
 def set_refresh_cookie(response, raw: str) -> None:

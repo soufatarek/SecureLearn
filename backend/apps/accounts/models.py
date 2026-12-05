@@ -149,7 +149,7 @@ class MfaRecoveryCode(UUIDModel):
 class RevokeReason(models.TextChoices):
     LOGOUT = "LOGOUT"
     USER = "USER"
-    PASSWORD = "PASSWORD"
+    PASSWORD = "PASSWORD"  # nosec B105 -- enum label / OAuth token_type, not a secret
     MFA = "MFA"
     ADMIN = "ADMIN"
     REFRESH_REUSE = "REFRESH_REUSE"

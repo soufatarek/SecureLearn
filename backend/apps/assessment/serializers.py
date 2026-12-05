@@ -299,6 +299,7 @@ class BulkIdsSerializer(StrictSerializer):
 
 class GradeHistorySerializer(StrictModelSerializer):
     changed_by_name = serializers.CharField(source="changed_by.full_name", read_only=True)
+    reason = serializers.CharField(read_only=True)  # encrypted field: explicit, else DRF's ModelField leaks ciphertext
 
     class Meta:
         model = GradeHistory
@@ -321,6 +322,11 @@ class GradeRequestSerializer(StrictModelSerializer):
     assessment_type = serializers.CharField(source="grade.assessment_type", read_only=True)
     current_score = serializers.DecimalField(source="grade.score", read_only=True, **SCORE)
     requested_by_name = serializers.CharField(source="requested_by.full_name", read_only=True)
+    reason = serializers.CharField(read_only=True)  # encrypted field: explicit, else DRF's ModelField leaks ciphertext
+    decision_note = serializers.SerializerMethodField()
+
+    def get_decision_note(self, obj) -> str:
+        return obj.decision_note or ""
 
     class Meta:
         model = GradeChangeRequest

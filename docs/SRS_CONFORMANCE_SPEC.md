@@ -1448,3 +1448,617 @@ Accounts come from the seed: `student`, `student_other`, `student_third`, `instr
    Answers already saved remain and the attempt resumes. Optional UX: warn at 13 minutes.
 8. **D41**: the ZAP scan ran with a 1 h access TTL (test environment only).
 9. **Not implemented**: M06-07 DPoP, M07-05 crypto-shredding, OIDC.
+
+---------------------------------------------------------------------------------------------------
+
+## WP7 — remaining SRS gaps
+
+**Targets (RTM `docs/RTM.md` rows):** M07-01, M08-03, constraint 5.1 (WP7a); M07-02 and the Bandit gap in RTM
+section 5 item 5 (WP7b); M09-01, M09-02 (WP7c); decision records for these and for the P3 items that stay out
+(M06-07, M07-05). Deadline 13 December 2026. Architect: written 5 December 2026.
+
+### 7.0 Facts found while writing this WP (they change what the RTM claims)
+
+1. **Bandit has no High-severity finding.** `docs/evidence/scans/2026-11-19/bandit.txt` says "No issues identified";
+   its "High: 1" is under *"Total issues (by confidence)"*. `bandit.json` `_totals`: `SEVERITY.HIGH 0`,
+   `SEVERITY.LOW 1`, `CONFIDENCE.HIGH 1`. The CI gate (`-ll`) filtered that one Low issue. A re-run on 5 December 2026
+   (bandit 1.9.4, CI scope `backend/apps backend/config -x '*/tests/*,*/migrations/*'`, no `-ll`) gives
+   0 High, 0 Medium and 3 Low: B101 `apps/rbac/catalogue.py:197` (assert, High confidence: this is the "High"),
+   B105 `apps/accounts/models.py:152` (`RevokeReason.PASSWORD` enum label), B105 `apps/accounts/services/sessions.py:106`
+   (`"token_type": "Bearer"`). With `-ll` the exit code is 0. The RTM M05-01 residual and section 5 item 5 must be corrected (7b.6).
+2. **Redis runs as root today.** `docker exec securelearn-redis-1 grep Uid /proc/1/status` gives `0`. The image entrypoint
+   drops to `redis` only when `$1 = redis-server`, and our `command: ["sh", "-c", ...]` makes `$1 = sh`. WP7a fixes it.
+3. **Grades have no Postgres RLS.** RLS exists on `submissions`, `quiz_attempts`, `messages` and `submission_files` only.
+   pgAudit object auditing does cover `grades` and `grade_history`. D43 claims only the controls that exist.
+4. **There is no grade "feedback" column and no disciplinary-notes table.** The free text about a grade is
+   `grade_change_requests.reason` (appeal or correction reason; may hold medical or personal circumstances),
+   `grade_change_requests.decision_note`, and `grade_history.reason` (it copies `"<request reason> / <decision note>"`,
+   `services/grading.py:287`). `grade_history` is **insert-only** (trigger plus revoked UPDATE for `lms_app`), and that
+   affects key rotation (7b.3).
+5. **Sessions live in Redis** (`SESSION_ENGINE = cache`, `base.py:151`), and Redis has no persistence. Any Redis
+   container restart signs every user out and drops the jti deny-list and the limiter counters. WP7a needs exactly one
+   Redis restart and plans for it.
+6. The live project was started with `docker-compose.yml`, `deploy/compose/prod.yml` and `deploy/compose/mailcatcher.yml`
+   (container label `com.docker.compose.project.config_files`), profiles `waf` and `edge`. Docker 29.9.2, Compose v5.6.1.
+   Live Redis is 7.4.12 and live `DB_SSLMODE` is `verify-full`.
+7. **MinIO no longer publishes community images.** Upstream stopped shipping binaries and images in late 2025 and the
+   project is in maintenance mode. `quay.io/minio/minio` is frozen at the September 2025 release, before the
+   CVE-2025-62506 fix. WP7c therefore uses Chainguard's free rebuilds, pinned by digest (7c.1).
+
+### 7.1 Decisions D42 to D45 (copy into SPEC.md section 1 and into the section 1 table above when each WP lands)
+
+| # | Decision | Why |
+|---|---|---|
+| D42 | **Internal transport: TLS 1.3 on every internal hop where we control both ends, plus mTLS on the gateway-to-API hop.** A new private **SecureLearn Internal Service CA** (ECDSA P-384, 5 years, `pathlen:0`) lives in `secrets/tls/internal/`. It is separate from the Postgres CA, which stays unchanged. Leaf certificates are ECDSA P-256, valid 397 days. (a) **nginx to gunicorn: mTLS, TLS 1.3 only.** gunicorn uses `cert_reqs = CERT_REQUIRED` with the internal CA, and nginx verifies the name `backend` (`proxy_ssl_verify on`). Only two certificates carry `clientAuth`: `nginx-client` (clientAuth only) and `backend` (serverAuth plus clientAuth, needed only for its own healthcheck call over loopback). The redis and minio certificates are serverAuth only, and OpenSSL refuses them as client certificates (EKU purpose check). (b) **backend, worker and migrate to Redis: TLS 1.3**, verified against the CA and the hostname, with `requirepass` kept. The plaintext port is off (`--port 0`), and Redis runs as uid 999 instead of root. (c) **Postgres: unchanged** (`verify-full`, SCRAM, its own CA). `prod.py` now refuses any other `DB_SSLMODE`. (d) Existing verified hops stay as they are: Cloudflare edge to cloudflared (outbound tunnel, authenticated by the tunnel credential), cloudflared to WAF (Origin CA cert verified by the tunnel), WAF to nginx (`PROXY_SSL_VERIFY on` against the Origin CA root, `prod.yml`). (e) The backup host's `mc` to MinIO (WP7c) uses TLS with the internal CA plus an access key. **Deviations (documented, not fixed):** worker to clamd stays plain TCP because clamd has no TLS. It runs on the `internal` `scan` network, whose only members are the worker and clamd. backend/worker to Mailpit is plain SMTP, from the temporary local mail catcher overlay (R19, `mailcatcher.yml`). Production mail uses `EMAIL_USE_TLS=true`, and the overlay must be removed before real mail is sent. Loki, Promtail and Vault Agent are not deployed (D14). | M07-01 asks for TLS on internal service-to-service links. M08-03 and constraint 5.1 ask that the internet-facing tier reaches the PII tier only through mTLS and validated JWTs. Here the only "cloud frontend" is Cloudflare's edge, which reaches the origin only through the outbound tunnel. Inside the origin, the gateway tier (WAF plus nginx, the only internet-reachable containers) holds no DB credential, has no route to `data`, and reaches the API only over mTLS. The API still validates the JWT and session (D32). IPsec was rejected because there is no second site. Client certificates for Redis were rejected: the password plus server-authenticated TLS already gives confidentiality, integrity and server identity, and three more client certificates would add rotation work but no new property on an `internal` network. Costs: TLS handshake CPU (kept low by upstream keepalive and session reuse); one Redis restart at cutover signs everyone out once; certificates expire after 397 days (`gen-internal-certs.sh --check` goes into the monthly ops check). **Status after WP7a:** M07-01 Met with deviation (clamd, Mailpit); M08-03 Met with deviation (Cloudflare Tunnel instead of IPsec or mTLS at the edge, with mTLS from gateway to API); 5.1 Met. |
+| D43 | **M07-02 scope: free text about a student's grade is column-encrypted; numeric scores stay plaintext.** These become `EncryptedTextField` (AES-256-GCM, AAD `table.column\|pk`, keys from the Docker secret or Vault, existing rotation): `grade_change_requests.reason` -> `reason_enc`, `grade_change_requests.decision_note` -> `decision_note_enc`, `grade_history.reason` -> `reason_enc`. Already encrypted: national ID, phone, date of birth, address, TOTP secrets, quiz answer keys. No disciplinary-notes entity exists. New rule **R-ENCRYPT-FREETEXT** for SPEC 6.1: any future free-text field about a student's conduct, health, circumstances or a grade decision must be an `EncryptedTextField`. **Numeric scores stay plaintext `NUMERIC`** (`grades.score`, `grades.rubric_scores`, `grade_history.old_score/new_score`, `quiz_attempts.score`, `submissions.similarity_score`), together with `grade_change_requests.proposed_score`. **Compensating controls actually in place:** scoped RBAC enforced server-side on every grade query (R-SCOPE; students see only their own PUBLISHED grades); pgAudit object auditing on `grades` and `grade_history`, with `grade_change_requests` added by WP7b (all DML and SELECT, `log_parameter=off`); insert-only `grade_history` (trigger, and `lms_app` lacks UPDATE/DELETE); a separation-of-duties CHECK (approver is not the grader); `If-Match` versioning (D35); the hash-chained app audit log; TLS on every DB hop (D42); LUKS at rest and AES-256 GPG backups. **RLS is not claimed:** `grades` has no RLS policy (7.0 item 3). | Scores are aggregated in SQL (transcripts, CSV exports, dashboards, averages), checked by DB constraints (`score >= 0`, versioning) and sorted. Encrypting them would move every aggregate into Python, drop the DB-level integrity checks, and still not stop an attacker holding the app's keys (an app-tier compromise has both the ciphertext and the keys). The column-encryption threat is DB-file or backup theft, which LUKS and GPG already cover, and SQL injection exfiltration, which ORM-only access plus the Semgrep and Bandit gates cover. Free text is different: it can hold special-category data (health, family circumstances in appeals), is never aggregated, and is cheap to encrypt. Adding RLS to `grades` would touch about 70 query sites, including Celery jobs that run without a user GUC, which is not safe on a live system before 13 December. It is recorded as residual risk 13. **Backups:** the migration rewrites both tables (`CLUSTER`) so the dropped plaintext columns are physically gone from the live database, but WAL archives and base backups taken before the rewrite still hold the plaintext; they age out with the 35-day backup retention (key-rotation and backup-restore procedures unchanged). **Status after WP7b:** M07-02 Met with deviation (numeric scores plaintext, compensating controls above). |
+| D44 | **Tiered storage (M09-01) and WORM backups (M09-02) through an on-prem MinIO object tier.** **Hot:** PostgreSQL `pgdata` and the `uploads` volume on the local array (live PII, grades, coursework; on-prem per M07-03). **Warm:** MinIO, S3-compatible, Chainguard image pinned by digest, single node. It runs only on a new `internal` `storage` network: no published port, console off, TLS with the internal CA. Bucket `securelearn-backups` is created `--with-lock` (versioning on) with a default retention of **Object Lock COMPLIANCE 30 days**, lifecycle expiry after 35 days (noncurrent versions after 1 more day) and a hard bucket quota. It receives each nightly GPG dump, globals file and uploads tar, and each weekly base backup, with their `.sha256` and `.sig`. **Cold:** the rotated offline drive (weekly, locked room) and the off-site rsync copy (existing). **Cloud/static:** lecture video is embedded from YouTube or Vimeo (cloud-hosted, allow-listed), and SPA assets are served `immutable` and cached at Cloudflare's edge. **Credentials:** Docker secrets. The MinIO root credential is mounted only into `minio` and the one-shot `minio-init`. The backup scripts use a least-privilege `securelearn-backup-writer` user: PutObject, GetObject and ListBucket on that bucket only, with no delete, no retention or legal-hold change, and no admin. | M09-02 asks for WORM. In COMPLIANCE mode no credential, root included, can shorten the retention or delete a locked version before it expires, so a stolen app credential, backup credential or MinIO root credential cannot destroy recent backups. **Deviations:** (1) The object tier is private on-prem object storage, not public cloud. M07-03 forbids PII in the cloud, and every backup and every coursework file contains PII. "Static lecture PDFs" have no feature in this system, and lecture video is already offloaded to the cloud. (2) WORM is enforced by the MinIO API. On the same host, an attacker with host root can delete the volume or change the clock, so the offline drive stays the last line against ransomware. Production recommendation: run MinIO on a separate storage node with separate admin credentials (the compose service moves unchanged). (3) WAL segments are not copied to the warm tier, so the immutable copy has RPO 24 h (nightly). Point-in-time recovery (RPO 5 min) still uses the local, offline and off-site copies. **Status after WP7c:** M09-01 Met with deviation (1); M09-02 Met with deviation (2). |
+| D45 | **P3 items kept out, with reasons: M06-07 DPoP and M07-05 per-user crypto-erasure.** **DPoP** would need a non-extractable WebCrypto key pair in the SPA, a proof on every request (uploads included), server-side proof validation (`htm`, `htu`, `iat`, a `jti` replay cache, nonces) and changes to `frontend/src/lib/api.ts` (frozen), the DRF auth class and refresh. That is high regression risk on a live system in 8 days. What already covers it: an access JWT is valid only together with the HttpOnly `__Host-` session cookie and its registry row (D32); device-binding invalidation on drift (D33); TTL of 15 minutes or less; refresh rotation with reuse detection; the jti deny-list. **Crypto-erasure** would need per-student DEKs wrapped by a KEK, re-encryption of every student-linked row, and a backup format encrypted per student. That conflicts with whole-database `pg_dump` and with the new immutable tier. What covers it instead: erasure anonymises the live row (statutory records kept, M07-04); backups are encrypted to an offline private key and expire after 35 days (WORM lock 30 days), so they are "beyond use" in the ICO's sense; and **a restore replays erasures**. Before reopening after any restore, the operator re-applies every `user.erase` and `privacy.retention.anonymise` event dated after the backup timestamp (source: security log or SIEM export, or the damaged database if it is readable). This step is added to `docs/ops/backup-restore.md` in WP7c. | Both are P3. Their residual risks are bounded by existing controls and stated in the RTM: token replay needs both the in-memory token and the cookie from the same network and UA context, realistically through XSS (CSP, DOMPurify, ESLint bans); erased data survives in encrypted backups for at most 35 days. **Status:** M06-07 and M07-05 stay Not implemented (P3, justified). |
+
+### 7.2 Order, schedule and live-site rules
+
+| Order | WP | Depends on | Dates | Why |
+|---|---|---|---|---|
+| 1 | WP7b feedback encryption + Bandit | none | build 6-8 Dec, live 8 Dec | Code plus one migration. No infrastructure change, no session loss. Disjoint files from WP7a, so it can run in parallel. |
+| 1 | WP7a mTLS + Redis TLS | none | build 6-8 Dec, rehearsal 8 Dec, live 9 Dec (quiet hour) | One short window; signs every user out once. |
+| 2 | WP7c MinIO tier | WP7a (internal CA, minio leaf, `init-secrets.sh` and compose edits) | build 10 Dec, live 11 Dec, first nightly and restore-from-warm drill 11-12 Dec | Adds services only; the running services are not changed. |
+| 3 | Docs, RTM, report | all | 12 Dec | 7.3 and 7.5. |
+
+**Live-site rules (every WP):**
+* **L1 Rehearse first** on the separate `securelearn-loadtest` project (`./secrets-loadtest`, port 9443). Agree it with the router
+  first: another agent may be using that project for M09-03 or WP6, and a Redis restart there wipes the minted
+  load-test sessions. Never rehearse on the live project.
+* **L2 Rollback ready before touching live.** `docker tag securelearn-backend:local securelearn-backend:pre-wp7x` (the same
+  for `securelearn-nginx:local`), keep the previous versions of every changed file (git commit on
+  `milestone3-srs-conformance` before the change), and copy `./secrets` to the offline drive after new secrets are generated.
+* **L3 Live commands always name the live files:**
+  `LIVE="-f docker-compose.yml -f deploy/compose/prod.yml -f deploy/compose/mailcatcher.yml --profile waf --profile edge"`
+  (WP7c adds `--profile storage`). Re-check the container label before starting. Never `down`, never `-v`, never `up`
+  without `--no-deps` during a window.
+* **L4 Smoke test after every live step:** `GET https://<public host>/api/v1/health/` returns 200 through Cloudflare; a demo
+  student signs in and opens grades; a demo instructor signs in with TOTP; for WP7a also a coursework upload that reaches CLEAN
+  (proves worker to Redis broker to clamd).
+* **L5 Load test:** if M09-03 has not run yet when WP7a lands, run it after WP7a (TLS adds per-request cost). If it ran before,
+  re-run the 5-minute hold at 500 VUs after WP7a and record both.
+
+---------------------------------------------------------------------------------------------------
+
+### WP7a: mTLS nginx to gunicorn, TLS to Redis, Postgres verify-full enforced
+
+**SRS:** M07-01, M08-03, constraint 5.1. **Decision:** D42.
+
+**Frozen-file approvals:** `backend/config/settings/{base,prod}.py`, `backend/apps/core/tests/test_prod_settings.py`,
+`backend/apps/core/tests/test_demo_tools.py` (env only, if needed), new `backend/apps/core/tests/test_internal_tls.py`.
+(Not frozen, listed for clarity: `backend/gunicorn.conf.py`, `backend/Dockerfile`, new `backend/healthcheck.py`,
+`deploy/**`, `docker-compose.yml`, `.env.example`.) **No new dependency.**
+
+#### 7a.1 Certificates: `deploy/scripts/gen-internal-certs.sh [DIR] [--renew NAME | --check]` (new)
+
+Same structure and guards as `gen-pg-certs.sh`: `MSYS_NO_PATHCONV=1`, cd to the repo root, `DIR` is a plain name
+(default `secrets`), idempotent (creates only missing files), `umask 077`, no `.csr`/`.ext`/`.srl` left behind.
+Output directory `DIR/tls/internal/` (mode 700).
+
+* CA, if missing: `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -sha384 -days 1825 -nodes
+  -keyout ca.key -out ca.crt -subj "/CN=SecureLearn Internal Service CA"
+  -addext "basicConstraints=critical,CA:TRUE,pathlen:0" -addext "keyUsage=critical,keyCertSign,cRLSign"`.
+* Leaves (each created only if its `.key` or `.crt` is missing): `openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes`,
+  signed with `-sha256 -days 397 -set_serial 0x$(openssl rand -hex 16)`, extensions
+  `basicConstraints=critical,CA:FALSE`, `keyUsage=critical,digitalSignature`, plus:
+
+  | File stem | CN | subjectAltName | extendedKeyUsage |
+  |---|---|---|---|
+  | `backend` | backend | `DNS:backend,DNS:localhost,IP:127.0.0.1` | `serverAuth,clientAuth` |
+  | `nginx-client` | nginx | `DNS:nginx` | `clientAuth` |
+  | `redis` | redis | `DNS:redis,DNS:localhost,IP:127.0.0.1` | `serverAuth` |
+  | `minio` | minio | `DNS:minio,DNS:localhost,IP:127.0.0.1` | `serverAuth` (used by WP7c) |
+
+* Permissions: `chmod 644` on every `.crt` and leaf `.key` (Compose bind-mounts file secrets with host permissions; the
+  containers run as uids 10001, 101, 999 and 65532; the directory stays 700, the same accepted pattern as `gen-pg-certs.sh`),
+  and `chmod 600 ca.key`.
+* `--renew NAME`: delete and reissue that one leaf (CA unchanged). `--check`: print `notAfter` for every certificate and
+  exit 1 if any leaf expires within 30 days or fails `openssl verify -CAfile ca.crt`.
+* `deploy/scripts/init-secrets.sh`: after the `gen-pg-certs.sh` line add `sh deploy/scripts/gen-internal-certs.sh "$S"`.
+* Run it for **both** directories: `sh deploy/scripts/init-secrets.sh` and `sh deploy/scripts/init-secrets.sh secrets-loadtest`
+  (existing files are kept; only the new ones are created).
+
+#### 7a.2 gunicorn (`backend/gunicorn.conf.py`)
+
+Append:
+```python
+import ssl
+
+_tls_cert = os.environ.get("GUNICORN_TLS_CERT", "")
+if _tls_cert:
+    # Internal mTLS (D42): nginx must present a client certificate issued by the internal service CA.
+    for _p in (_tls_cert, os.environ["GUNICORN_TLS_KEY"], os.environ["GUNICORN_TLS_CA"]):
+        if not os.path.isfile(_p):
+            raise RuntimeError(f"gunicorn TLS file missing: {_p}")
+    certfile = _tls_cert
+    keyfile = os.environ["GUNICORN_TLS_KEY"]
+    ca_certs = os.environ["GUNICORN_TLS_CA"]
+    cert_reqs = ssl.CERT_REQUIRED
+
+    def ssl_context(conf, default_ssl_context_factory):
+        ctx = default_ssl_context_factory()
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+        return ctx
+elif os.environ.get("GUNICORN_ALLOW_PLAINTEXT", "").lower() != "true":
+    raise RuntimeError("GUNICORN_TLS_CERT is required (internal mTLS, D42); "
+                       "GUNICORN_ALLOW_PLAINTEXT=true is for local debugging only")
+```
+(Installed gunicorn 27.0.1: `sock.ssl_context()` builds `create_default_context(Purpose.CLIENT_AUTH, cafile=ca_certs)` and
+sets `verify_mode = cert_reqs`, then calls this hook.) Nothing in compose sets `GUNICORN_ALLOW_PLAINTEXT`.
+
+#### 7a.3 Backend healthcheck (`backend/healthcheck.py` new, `backend/Dockerfile`)
+
+`healthcheck.py`: when `GUNICORN_TLS_CERT` is set, open `http.client.HTTPSConnection("127.0.0.1", 8000, timeout=3)` with
+`ssl.create_default_context(cafile=$GUNICORN_TLS_CA)`, `minimum_version = TLSv1_3`, and
+`load_cert_chain($GUNICORN_TLS_CERT, $GUNICORN_TLS_KEY)` (the backend leaf has `clientAuth`, and the hostname check
+passes on `IP:127.0.0.1`). Otherwise use plain `HTTPConnection("127.0.0.1", 8000)`. `GET /api/v1/health/`; exit 0 only
+on status 200, and exit 1 on any exception. The Host header stays `127.0.0.1:8000`, as today. Dockerfile:
+`HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=60s --start-interval=2s CMD ["python", "/app/healthcheck.py"]`
+(start-interval brings the healthy state forward to about 2 to 5 s after gunicorn is up, which shortens the cutover gap).
+
+#### 7a.4 nginx (`deploy/nginx/proxy-api.conf`, `deploy/nginx/Dockerfile`)
+
+`proxy-api.conf`: replace `proxy_pass http://django;` with
+```nginx
+proxy_pass https://django;
+proxy_ssl_certificate /run/secrets/nginx_client_cert;
+proxy_ssl_certificate_key /run/secrets/nginx_client_key;
+proxy_ssl_trusted_certificate /run/secrets/internal_ca_cert;
+proxy_ssl_verify on;
+proxy_ssl_verify_depth 1;          # leaf directly under the internal CA (pathlen:0)
+proxy_ssl_name backend;            # must match the backend certificate SAN
+proxy_ssl_server_name on;
+proxy_ssl_protocols TLSv1.3;
+proxy_ssl_session_reuse on;
+```
+Keep the `upstream django { server backend:8000; keepalive 16; }` block. Dockerfile: add `curl` to the existing
+`apk add --no-cache --upgrade nginx` line (needed for the healthcheck in 7a.5).
+
+#### 7a.5 Compose (`docker-compose.yml`)
+
+* `x-backend-env`: add `REDIS_TLS: "true"` and `REDIS_TLS_CA_FILE: /run/secrets/internal_ca_cert`.
+* `x-backend-secrets`, `migrate.secrets`, `worker.secrets`: add `internal_ca_cert`.
+* `backend`: `environment: {<<: *backend-env, GUNICORN_TLS_CERT: /run/secrets/backend_tls_cert, GUNICORN_TLS_KEY: /run/secrets/backend_tls_key, GUNICORN_TLS_CA: /run/secrets/internal_ca_cert}`;
+  secrets `*backend-secrets` plus `backend_tls_cert` and `backend_tls_key` (spell the list out; YAML cannot extend an alias list).
+* `redis`: `image: redis:7.4.12-alpine@sha256:<digest>` (the running version; resolve the digest with
+  `docker buildx imagetools inspect redis:7.4.12-alpine`); `user: "999:1000"`; remove `cap_add` (keep `cap_drop: [ALL]`);
+  `tmpfs: ["/data:uid=999,gid=1000,mode=0700"]`; `secrets: [redis_password, internal_ca_cert, redis_tls_cert, redis_tls_key]`;
+  ```yaml
+  command: ["sh", "-c", "exec redis-server --port 0 --tls-port 6379 --tls-cert-file /run/secrets/redis_tls_cert --tls-key-file /run/secrets/redis_tls_key --tls-ca-cert-file /run/secrets/internal_ca_cert --tls-auth-clients no --tls-protocols TLSv1.3 --requirepass \"$$(cat /run/secrets/redis_password)\" --save '' --appendonly no --protected-mode yes"]
+  healthcheck:
+    test: ["CMD-SHELL", "redis-cli --tls --cacert /run/secrets/internal_ca_cert -h 127.0.0.1 -p 6379 -a \"$$(cat /run/secrets/redis_password)\" --no-auth-warning ping | grep -q PONG"]
+  ```
+  (interval, timeout and retries as now). The port number stays 6379, so `REDIS_PORT` does not change.
+* `nginx`: `secrets: [internal_ca_cert, nginx_client_cert, nginx_client_key]`;
+  ```yaml
+  healthcheck:   # exercises nginx -> mTLS -> gunicorn; -k only for the loopback edge cert, which is not the hop under test
+    # Host 127.0.0.1: the same DJANGO_ALLOWED_HOSTS entry the existing backend healthcheck already relies on.
+    test: ["CMD", "curl", "-fsSk", "-o", "/dev/null", "https://127.0.0.1:8443/api/v1/health/"]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 20s
+    start_interval: 2s
+  ```
+* `waf.depends_on`: `nginx: {condition: service_healthy}`.
+* Top-level `secrets:` add `internal_ca_cert` (`./secrets/tls/internal/ca.crt`), `backend_tls_cert`/`backend_tls_key`
+  (`backend.crt`/`.key`), `nginx_client_cert`/`nginx_client_key` (`nginx-client.crt`/`.key`), `redis_tls_cert`/`redis_tls_key`.
+  **Never** mount `ca.key` anywhere.
+* Header comment: Redis is TLS-only; nginx to backend is mTLS (D42).
+* `deploy/compose/loadtest.yml`: add the same seven secret names with `./secrets-loadtest/tls/internal/...` paths.
+* `.env.example`: `DB_SSLMODE=verify-full` (it says `prefer` now, which the new prod check refuses).
+
+#### 7a.6 Django settings
+
+`base.py` (cache/Celery block; `import ssl` at the top):
+```python
+REDIS_TLS = env_bool("REDIS_TLS", False)
+REDIS_TLS_CA_FILE = os.environ.get("REDIS_TLS_CA_FILE", "")
+if REDIS_HOST:
+    _scheme = "rediss" if REDIS_TLS else "redis"
+    REDIS_URL = f"{_scheme}://{_auth}{REDIS_HOST}:{os.environ.get('REDIS_PORT', '6379')}"
+    _redis_tls = {"ssl_cert_reqs": "required", "ssl_ca_certs": REDIS_TLS_CA_FILE,
+                  "ssl_check_hostname": True, "ssl_min_version": ssl.TLSVersion.TLSv1_3} if REDIS_TLS else {}
+    CACHES = {"default": {"BACKEND": "django.core.cache.backends.redis.RedisCache",
+                          "LOCATION": f"{REDIS_URL}/0", "OPTIONS": dict(_redis_tls)}}
+    CELERY_BROKER_URL = f"{REDIS_URL}/1"
+    if REDIS_TLS:
+        CELERY_BROKER_USE_SSL = {**_redis_tls, "ssl_cert_reqs": ssl.CERT_REQUIRED}
+```
+(Django's `RedisCache` passes OPTIONS to `ConnectionPool.from_url`; kombu 5.7 passes `broker_use_ssl` keys straight to
+redis-py's `SSLConnection`, which in 8.1 accepts all four keys.) `prod.py`, after the `_required` loop:
+* `REDIS_TLS` false: `ImproperlyConfigured("REDIS_TLS must be true in production (D42)")`;
+* `REDIS_TLS_CA_FILE` empty or not a file: `ImproperlyConfigured("REDIS_TLS_CA_FILE must name the internal CA file")`;
+* `DATABASES["default"]["OPTIONS"]["sslmode"] != "verify-full"` or no `sslrootcert`:
+  `ImproperlyConfigured("DB_SSLMODE must be verify-full with DB_SSLROOTCERT in production")`.
+
+#### 7a.7 Tests
+
+* `test_prod_settings.py`: `_import_prod` defaults gain `REDIS_TLS=true`, `REDIS_TLS_CA_FILE=<tmp file>`,
+  `DB_SSLMODE=verify-full` and `DB_SSLROOTCERT=<tmp file>` (write dummy PEM files to `tmp_path`). New tests: refuses
+  `REDIS_TLS` unset or false; refuses a missing CA file; refuses `DB_SSLMODE=prefer` and `require`; with TLS on,
+  `CACHES["default"]["LOCATION"]` starts with `rediss://`, the OPTIONS hold `ssl_cert_reqs == "required"`,
+  `ssl_check_hostname is True` and `ssl_min_version == TLSv1_3`, and `CELERY_BROKER_USE_SSL["ssl_cert_reqs"] == ssl.CERT_REQUIRED`.
+  Check `test_demo_tools.py` too (it imports `config.settings.demo`) and add the same env there if needed.
+* `test_internal_tls.py` (new):
+  * `runpy.run_path("gunicorn.conf.py")` in a subprocess: without env it raises `RuntimeError`; with
+    `GUNICORN_ALLOW_PLAINTEXT=true` it loads; with the three TLS vars pointing at files it gives `cert_reqs == CERT_REQUIRED`,
+    and `ssl_context(conf, factory)` returns a context with `minimum_version == TLSv1_3`.
+  * **Live mTLS test** (skip when `sys.platform == "win32"`, because gunicorn needs fcntl; it runs in the Postgres test
+    container): generate a CA, a server leaf (SAN `IP:127.0.0.1`, serverAuth), a client leaf (clientAuth) and a
+    serverAuth-only leaf with `cryptography` in `tmp_path`. Start `gunicorn -c <repo>/backend/gunicorn.conf.py -b 127.0.0.1:<free port> --chdir <tmp> app:app`
+    with a 5-line WSGI app returning 200. Assert: (1) client cert gives 200 over TLS 1.3; (2) no client cert fails
+    (`ssl.SSLError` or connection reset on first read); (3) the serverAuth-only cert used as a client fails;
+    (4) `maximum_version = TLSv1_2` fails the handshake; (5) plain HTTP gets no 200. Terminate the process in `finally`.
+    This closes the RTM residual "no automated TLS test in the suite".
+* `deploy/scripts/check-internal-tls.sh [PROJECT]` (new; default `securelearn`; uses `docker compose -p "$PROJECT"`
+  and plain `docker run` on the project's networks; prints PASS/FAIL per line and exits non-zero on any FAIL):
+  T1 backend `127.0.0.1:8000` plain HTTP gets no 200 · T2 TLS without a client cert is refused · T3 a TLS 1.2-only client is
+  refused · T4 a throwaway `securelearn-backend:local` container on `<project>_app` presenting `redis.crt` is refused ·
+  T5 the same container presenting `nginx-client.crt` gets 200 · T6 nginx health status is `healthy` · T7
+  `redis-cli -p 6379 ping` without `--tls` gets no PONG · T8 a TLS 1.2-only client to `redis:6379` is refused · T9 redis-py
+  to the Redis container **IP** (not in the SAN) with `ssl_check_hostname=True` fails certificate verification · T10 from the
+  backend, `SELECT ssl, version FROM pg_stat_ssl WHERE pid = pg_backend_pid()` gives `t` and `TLSv1.3` · T11 negotiated
+  protocol printed for gunicorn, Redis and Postgres (all `TLSv1.3`) · T12 `docker compose exec redis id -u` gives `999`.
+  The cert files for T4 and T5 are read from `./secrets/tls/internal` (or `./secrets-loadtest/...` when PROJECT is the
+  load-test project; use its image tag `securelearn-loadtest-backend:local` there).
+
+#### 7a.8 Rollout (rehearse it all on `securelearn-loadtest` first, L1)
+
+1. **Prep, no impact:** run `init-secrets.sh` for both directories (7a.1); run `gen-internal-certs.sh --check`; tag the
+   rollback images (L2).
+2. **Build, no impact:** `docker compose $LIVE build backend nginx`. Running containers keep their old image.
+3. **Window (quiet hour; announce "you will be signed out once"):**
+   1. `docker compose $LIVE up -d --no-deps redis`. Redis comes back TLS-only. Every session ends here (fact 5).
+   2. `docker compose $LIVE up -d --no-deps backend worker`, then wait until
+      `docker inspect -f '{{.State.Health.Status}}' securelearn-backend-1` is `healthy` (poll every 2 s, give up after 120 s
+      and roll back).
+   3. `docker compose $LIVE up -d --no-deps nginx`, wait for `healthy`, then `docker compose $LIVE up -d --no-deps waf`.
+   Expected gap: about 20 to 40 s of 502s at the Cloudflare edge, between steps i and iii.
+4. **Verify:** L4 smoke tests, then `sh deploy/scripts/check-internal-tls.sh securelearn`. All PASS.
+5. **Rollback** (any failure in 3 or 4): `docker tag securelearn-backend:pre-wp7a securelearn-backend:local` (the same for
+   nginx), `git checkout <pre-WP7a commit> -- docker-compose.yml deploy/compose deploy/nginx backend/gunicorn.conf.py backend/Dockerfile backend/config`,
+   then `docker compose $LIVE up -d --no-deps redis backend worker nginx waf`. That signs everyone out again; about 1 minute.
+6. `migrate` keeps its old container until the next deployment. Its next run picks up `REDIS_TLS` and the CA secret.
+
+#### Acceptance criteria (WP7a)
+
+* All three test commands (section 0 rule 6) are green, including the live mTLS test in the Postgres test container.
+* `check-internal-tls.sh` reports all PASS on the load-test project and then on the live project.
+* After cutover the public site passes L4. A coursework upload reaches CLEAN.
+* `gen-internal-certs.sh --check` exits 0 for `secrets` and `secrets-loadtest`. No `ca.key` is mounted in any container
+  (`docker compose $LIVE config | grep -c ca.key` gives 0).
+* Evidence: `docs/evidence/<date>-internal-tls.md` with the check output (no keys or passwords). Write it only after the
+  agent working in `docs/evidence/` has finished (ask the router).
+
+---------------------------------------------------------------------------------------------------
+
+### WP7b: Encrypt grade free text (M07-02) and close the Bandit gap
+
+**SRS:** M07-02; SAST evidence for M05-01. **Decision:** D43.
+
+**Frozen-file approvals:** `backend/apps/assessment/models.py`, new `backend/apps/assessment/migrations/0005_encrypt_grade_free_text.py`,
+`backend/apps/core/management/commands/rotate_field_keys.py`, `backend/apps/rbac/catalogue.py` (B101 only),
+`backend/apps/accounts/models.py` and `backend/apps/accounts/services/sessions.py` (one `# nosec B105` comment each, nothing else),
+`backend/apps/core/tests/test_postgres_controls.py` (line 118 only), new `backend/apps/core/tests/test_crypto_grade_text.py`.
+(Not frozen: `apps/assessment/serializers.py`, `deploy/postgres/pgaudit-grants.sql`, docs.) **No new dependency. No API change.**
+
+#### 7b.1 Models (`apps/assessment/models.py`)
+
+* `GradeHistory.reason = EncryptedTextField(db_column="reason_enc")`; constraint `grade_history_reason_required`
+  becomes `CheckConstraint(condition=Q(reason__isnull=False), name="grade_history_reason_required")`.
+* `GradeChangeRequest.reason = EncryptedTextField(db_column="reason_enc")`; `grade_requests_reason_required` becomes
+  `Q(reason__isnull=False)`. `GradeChangeRequest.decision_note = EncryptedTextField(db_column="decision_note_enc")`
+  (NULL when empty).
+* Behaviour kept: an empty reason is stored as NULL by `EncryptedTextField.pre_save`, so the CHECK still raises
+  `IntegrityError` (the existing `test_constraints.py` assertion keeps passing). `.update(reason=<str>)` now raises
+  `TypeError` before reaching the DB (fail closed, documented field behaviour).
+
+#### 7b.2 Migration `0005_encrypt_grade_free_text.py` (reversible; one atomic migration)
+
+Forward operations, in this order:
+1. `RemoveConstraint` `grade_history_reason_required` and `grade_requests_reason_required`.
+2. `AddField` `gradehistory.reason_ciphertext`, `gradechangerequest.reason_ciphertext` and
+   `gradechangerequest.decision_note_ciphertext`, each `EncryptedTextField(db_column="<name>_enc")` (nullable).
+3. `RunPython(encrypt_forward, decrypt_reverse)`:
+   * On PostgreSQL only (`schema_editor.connection.vendor == "postgresql"`), first
+     `ALTER TABLE grade_history DISABLE TRIGGER grade_history_insert_only` and, at the end of the function (also in its
+     reverse), `ENABLE TRIGGER`. This is inside the migration transaction, so no other session ever sees the trigger
+     disabled, and pgAudit logs both statements (`pgaudit.log=ddl`). The migration runs as `lms_migrate`, the table owner.
+   * For each table, batches of 500 by pk: read `(pk, <plaintext column>)` with `values_list`, compute
+     `crypto.encrypt(text, f"{table}.{column}|{pk}".encode())` with the **final** column names (`grade_history.reason_enc`,
+     `grade_change_requests.reason_enc`, `grade_change_requests.decision_note_enc`), so the AAD matches
+     `EncryptedTextField.aad_for` after the rename. Write with `filter(pk=pk).update(<x>_ciphertext=<bytes>)`.
+     Empty `decision_note` stays NULL. Never log values.
+   * `decrypt_reverse` does the opposite (`crypto.decrypt` with the same AAD; NULL becomes `""`).
+4. `AlterField` the three old plaintext fields to `TextField(null=True, blank=True, default="")`. Without this, the
+   reverse `RemoveField` re-adds a NOT NULL column with no default and fails on existing rows.
+5. `RemoveField` the three old plaintext fields.
+6. `RenameField` `reason_ciphertext` to `reason` (both models) and `decision_note_ciphertext` to `decision_note`. The
+   `db_column` is unchanged, so there is no SQL.
+7. `AddConstraint` the two new CHECKs (7b.1).
+
+#### 7b.3 Key rotation with an insert-only table (`rotate_field_keys.py`)
+
+* Module constant `INSERT_ONLY_TRIGGERS = {"grade_history": "grade_history_insert_only"}`.
+* For a model whose `db_table` is in it, on PostgreSQL: if `current_user` owns the table
+  (`SELECT pg_get_userbyid(relowner) = current_user FROM pg_class WHERE oid = %s::regclass`), each batch transaction runs
+  `ALTER TABLE ... DISABLE TRIGGER <name>` before its updates and `ENABLE TRIGGER <name>` after them, in the same
+  `transaction.atomic()`. If it does not own the table (the backend runs as `lms_app`), skip that column, count the rows
+  that need rotation as `skipped_insert_only`, and at the end raise
+  `CommandError("grade_history needs the table owner: docker compose run --rm migrate python manage.py rotate_field_keys")`.
+  The CAS update, audit row and no-logging rules are unchanged. Add `skipped_insert_only` to the summary and the audit `object_id`.
+* SQLite (no trigger): rotate normally.
+* `docs/ops/key-rotation.md` step 5: run the command once as now (backend), then once through the `migrate` service; `--report` must
+  show no rows on the old key id before the old key is removed.
+
+#### 7b.4 Serializers and audit coverage
+
+* `GradeHistorySerializer`: declare `reason = serializers.CharField(read_only=True)`.
+* `GradeRequestSerializer`: declare `reason = serializers.CharField(read_only=True)` and
+  `decision_note = serializers.SerializerMethodField()` with `get_decision_note(obj) -> str: return obj.decision_note or ""`.
+  The JSON shape is unchanged (`decision_note` stays a string; `frontend/src/features/assessment/types.ts:154`).
+  Without explicit fields, DRF's `ModelField` fallback would call `value_to_string` and return base64 ciphertext or raise.
+* `deploy/postgres/pgaudit-grants.sql`: add `'grade_change_requests'` to the table array.
+
+#### 7b.5 Tests
+
+* `test_crypto_grade_text.py` (new, SQLite and Postgres): create an appeal and decide it through the services; raw
+  `SELECT reason_enc, decision_note_enc FROM grade_change_requests` and `SELECT reason_enc FROM grade_history` return bytes
+  that do not contain the plaintext; the model attributes return the plaintext; a ciphertext copied to another row fails to
+  decrypt (AAD binding).
+* API (`apps/assessment/tests/`, new test functions): POST appeal, then GET `grade-requests/` returns the same `reason` and
+  `decision_note == ""` (a string, not null); after a decision the note round-trips; `grades/{id}/history/` shows the
+  combined reason in plaintext.
+* Migration test (new, both backends) using `django.db.migrations.executor.MigrationExecutor`: migrate `assessment` to `0004`,
+  insert one `grade_history` row and one `grade_change_requests` row (with and without `decision_note`) through the historical
+  models, migrate to `0005`, assert the decrypted values match and the old columns are gone; migrate back to `0004`, assert the
+  plaintext is restored. On Postgres also assert `tgenabled = 'O'` for `grade_history_insert_only` after both directions.
+* Rotation (Postgres only, `postgres_only` fixture): encrypt a `grade_history` row under `test0`, run `rotate_field_keys`;
+  the row is now on `test1` and the trigger is enabled. Patch the ownership check to return False: `CommandError` mentions
+  `migrate`, and nothing was changed.
+* `test_postgres_controls.py:118`: `update(reason="rewritten")` becomes `update(new_score=2)` (the trigger is still what
+  is asserted). Say so in the hand-back.
+
+#### 7b.6 Bandit
+
+* `catalogue.py:197`: replace the `assert` with
+  `if not (set(ROLE_PERMISSIONS) == set(ROLES) == set(ROLE_ALLOWED_SCOPES)): raise ValueError("ROLE_PERMISSIONS, ROLES and ROLE_ALLOWED_SCOPES must list the same roles")`.
+  This is a real (minor) defect: under `python -O`, `sync_rbac` would skip the check. New test file
+  `apps/rbac/tests/test_catalogue_validation.py`: monkeypatch `ROLE_ALLOWED_SCOPES` with an extra role, and
+  `validate_catalogue()` raises `ValueError`.
+* `accounts/models.py:152` and `accounts/services/sessions.py:106`: append `  # nosec B105 -- enum label / OAuth token_type, not a secret`.
+* Evidence: `docs/evidence/scans/<date>/bandit-before.{txt,json}` (current tree) and `bandit-after.{txt,json,exitcode}`, both
+  `bandit -r backend/apps backend/config -x '*/tests/*,*/migrations/*'` **without** `-ll`, plus the CI-gate run with `-ll`.
+  Expect 0 issues after. Write them once the agent working in `docs/evidence/` is done.
+* RTM: M05-01 residual and section 5 item 5 say "0 High-severity findings (the 2026-11-19 'High: 1' was a confidence
+  count); re-run <date> clean". Also update the Security Evaluation Report wherever it repeats the claim.
+
+#### 7b.7 Deployment
+
+`docker compose $LIVE build backend`, then `docker compose $LIVE run --rm migrate`, then
+`docker compose $LIVE up -d --no-deps pgaudit-grants`, then `docker compose $LIVE up -d --no-deps backend worker`. Between
+the migration and the backend restart, about 20 s, the old code's grade-request and grade-history endpoints return 500.
+Nothing else is affected, and sessions survive (Redis is untouched). The migration sets `lock_timeout = '5s'`: if it
+fails with a lock timeout, it rolled back cleanly (nothing changed, trigger still enabled), so retry
+`docker compose $LIVE run --rm --no-deps migrate`. **Rollback:** with the **new** image still in place,
+`docker compose $LIVE run --rm migrate python manage.py migrate assessment 0004`, then retag `:pre-wp7b` and
+`up -d --no-deps backend worker`. If WP7a has landed first, `migrate` needs the WP7a secrets; it has them, because the
+`run` uses the current compose file.
+
+#### Acceptance criteria (WP7b)
+
+* All three test commands are green. The verifier passes, and the architect reviews the diff (crypto, migration and DB code:
+  CLAUDE.md rule 3).
+* On the live DB after deployment: `information_schema.columns` shows `reason_enc`/`decision_note_enc` (`bytea`) and no
+  plaintext `reason`/`decision_note` column on either table; `SELECT count(*) FROM grade_change_requests WHERE reason_enc IS NULL`
+  gives 0; the UI shows appeal reasons and notes as before.
+* `rotate_field_keys --report` lists the three new columns.
+* Bandit after the fix: 0 issues at any severity; the CI gate exits 0.
+
+---------------------------------------------------------------------------------------------------
+
+### WP7c: MinIO warm tier with Object Lock, backup replication, tier documentation
+
+**SRS:** M09-01, M09-02. **Decisions:** D44, D45 (restore replays erasures). **Depends on:** WP7a (internal CA and the `minio` leaf).
+
+**Frozen-file approvals:** `backend/apps/audit/management/commands/record_backup_event.py` (add one KIND). (Not frozen:
+`apps/audit/dashboard.py`, `frontend/src/features/audit/**`, `deploy/**`, `docker-compose.yml`, docs.) **No new pip or npm dependency.**
+**New images:** `cgr.dev/chainguard/minio:latest-dev` and `cgr.dev/chainguard/minio-client:latest-dev`, each pinned by
+`@sha256:` digest. Resolve them at implementation time with `docker buildx imagetools inspect <ref>` and record the digest
+and date in a comment. The `-dev` variants are needed for `/bin/sh`. **Fallback** only if the Chainguard images cannot be
+pulled: `quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z` and `quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z`, by digest.
+Record in D44 that this server build predates the CVE-2025-62506 fix (IAM privilege escalation). Its impact is bounded:
+COMPLIANCE locks cannot be lifted by any credential, and MinIO is reachable only on `storage`. Scan whichever image is
+used with Trivy and record the result.
+
+#### 7c.1 Files
+
+* `deploy/minio/Dockerfile` (new): `FROM cgr.dev/chainguard/minio:latest-dev@sha256:<digest>`; `USER root`;
+  `RUN apk add --no-cache curl && mkdir -p /data /certs/CAs && chown 65532:65532 /data`; `USER 65532`. (The named volume
+  inherits `/data` ownership on first use, the same trick as the backend uploads volume.) Builder check:
+  `docker run --rm --entrypoint sh securelearn-minio:local -c 'command -v minio curl'`.
+* `deploy/minio/backup-writer-policy.json` (new):
+  `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:ListBucket","s3:GetBucketLocation","s3:GetBucketObjectLockConfiguration"],"Resource":["arn:aws:s3:::securelearn-backups"]},{"Effect":"Allow","Action":["s3:PutObject","s3:GetObject","s3:GetObjectRetention"],"Resource":["arn:aws:s3:::securelearn-backups/*"]}]}`.
+  No delete, no `PutObjectRetention`, no `PutObjectLegalHold`, no `BypassGovernanceRetention`, no admin.
+* `deploy/minio/lifecycle.json` (new):
+  `{"Rules":[{"ID":"expire-after-35d","Status":"Enabled","Filter":{"Prefix":""},"Expiration":{"Days":35},"NoncurrentVersionExpiration":{"NoncurrentDays":1}}]}`.
+* `deploy/minio/init.sh` (new, runs in `minio-init`, `set -eu`, never echoes secrets):
+  1. `export MC_HOST_warm="https://$(cat /run/secrets/minio_root_user):$(cat /run/secrets/minio_root_password)@minio:9000"`;
+     `MC="mc --config-dir /tmp/mc --quiet --no-color"`.
+  2. Wait for `$MC ready warm`, or poll `$MC admin info warm` every 2 s, for up to 120 s.
+  3. `$MC mb --ignore-existing --with-lock warm/securelearn-backups`.
+  4. `$MC retention set --default COMPLIANCE 30d warm/securelearn-backups`, then confirm that `$MC retention info --default
+     warm/securelearn-backups` reports COMPLIANCE and 30 days. If the bucket exists without lock, the set fails and init exits non-zero.
+  5. `$MC ilm import warm/securelearn-backups < /init/lifecycle.json` (it replaces the whole configuration, so it is idempotent).
+  6. `$MC quota set warm/securelearn-backups --size "${WARM_QUOTA:-200GiB}"`.
+  7. `$MC admin policy create warm securelearn-backup-writer /init/backup-writer-policy.json`;
+     `$MC admin user add warm "$(cat /run/secrets/minio_backup_access_key)" "$(cat /run/secrets/minio_backup_secret_key)"`;
+     attach the policy unless `$MC admin user info warm <ak> --json` already lists it.
+  8. Print `minio-init OK` (bucket name, mode and days only).
+  Verify the exact `mc` sub-command syntax against the pinned `mc --help` (flags moved between mc releases); the
+  resulting state above is what is required.
+* `deploy/backup/mc-transfer.sh` (new, runs in `mc-backup` as uid 0 with no capabilities):
+  `put REL...` / `get REL...`. Every `REL` must match `^(dumps|base)/[A-Za-z0-9._-]+$` and must not contain `..`, else exit 2.
+  Set up `MC_HOST_warm` from `minio_backup_access_key` and `minio_backup_secret_key`. `put`: `mc cp /backup/REL warm/securelearn-backups/REL`,
+  then require that `mc retention info --json warm/securelearn-backups/REL` reports COMPLIANCE (exit 3 if not).
+  `get`: copy `REL`, `REL.sig` and `REL.sha256` to `/restore/`.
+* `deploy/backup/common.sh`: add
+  `replicate_warm()`. If `${WARM_TIER:-0}` is not `1`, log "warm tier disabled" and return 0. Otherwise strip the
+  `"$BACKUP_DIR/"` prefix from each argument and run `dc run --rm -T -v "$BACKUP_DIR:/backup:ro" mc-backup put <rel...>`.
+  Return its status, and log `copied to warm tier (object lock)` or `ERROR warm tier upload failed`.
+* `pg-dump-nightly.sh`: after `replicate ...` call `replicate_warm` with the same nine files. Keep `warm_rc`. After
+  `ok=1; record_backup dump ok ...`, record `record_backup warm_copy ok <dump sha>` or `record_backup warm_copy failed`, then
+  `exit "$warm_rc"` (a warm failure never hides a good local dump, but the systemd unit fails visibly).
+  `base-backup.sh`: `replicate_warm "$out" "$out.sha256"`; same exit handling, without a dashboard event. `wal-ship.sh`: unchanged (D44 deviation 3).
+* `deploy/backup/fetch-warm.sh REL DESTDIR` (new): `dc run --rm -T -v "$DESTDIR:/restore" mc-backup get "$REL"`, then
+  `sha256sum -c`. The signature is verified by `restore.sh` as today.
+* `deploy/backup/backup.env.example`: `WARM_TIER=1` (`0` = skip).
+* `record_backup_event.py`: `KINDS = ("dump", "base", "restore_test", "warm_copy")` (help text too). `apps/audit/dashboard.py`:
+  `"warm_copy": _backup_status("warm_copy", now, DUMP_MAX_AGE)`. `SecurityDashboardPage.tsx`: type gains `warm_copy: BackupStatus`,
+  plus a line `<BackupLine label="Immutable copy (MinIO, object lock)" status={d.backups.warm_copy} />`; update the test fixture
+  and `test_dashboard.py` (`warm_copy` OK, STALE, FAILED, UNKNOWN like the dump line).
+
+#### 7c.2 Compose (`docker-compose.yml`)
+
+```yaml
+  minio:                         # profile `storage`: warm tier, Object Lock bucket for backups (D44)
+    profiles: ["storage"]
+    build: {context: ., dockerfile: deploy/minio/Dockerfile}
+    image: securelearn-minio:local
+    <<: *hardening
+    user: "65532:65532"
+    command: ["server", "/data", "--address", ":9000", "--certs-dir", "/certs"]
+    environment:
+      MINIO_ROOT_USER_FILE: /run/secrets/minio_root_user
+      MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_root_password
+      MINIO_BROWSER: "off"
+    secrets: [minio_root_user, minio_root_password]
+    volumes:
+      - minio_data:/data
+      - {type: bind, source: ./secrets/tls/internal/minio.crt, target: /certs/public.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./secrets/tls/internal/minio.key, target: /certs/private.key, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./secrets/tls/internal/ca.crt, target: /certs/CAs/ca.crt, read_only: true, bind: {create_host_path: false}}
+    tmpfs: [/tmp]
+    networks: [storage]
+    pids_limit: 200
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--cacert", "/certs/CAs/ca.crt", "https://127.0.0.1:9000/minio/health/live"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+
+  minio-init:                    # one-shot: bucket with Object Lock, retention, lifecycle, quota, backup-writer user
+    profiles: ["storage"]
+    image: cgr.dev/chainguard/minio-client:latest-dev@sha256:<digest>
+    <<: *hardening
+    restart: "no"
+    user: "65532:65532"
+    entrypoint: ["/bin/sh", "/init/init.sh"]
+    environment: {SSL_CERT_FILE: /run/secrets/internal_ca_cert}   # Go trusts only the internal CA here
+    secrets: [internal_ca_cert, minio_root_user, minio_root_password, minio_backup_access_key, minio_backup_secret_key]
+    volumes:
+      - ./deploy/minio/init.sh:/init/init.sh:ro
+      - ./deploy/minio/backup-writer-policy.json:/init/backup-writer-policy.json:ro
+      - ./deploy/minio/lifecycle.json:/init/lifecycle.json:ro
+    tmpfs: [/tmp]
+    networks: [storage]
+    depends_on: {minio: {condition: service_healthy}}
+
+  mc-backup:                     # run by the host backup scripts only (docker compose run --rm ...)
+    profiles: ["backup"]
+    image: cgr.dev/chainguard/minio-client:latest-dev@sha256:<digest>
+    <<: *hardening
+    restart: "no"
+    user: "0:0"                  # reads root-owned 0600 backup files through a read-only mount; no capabilities
+    entrypoint: ["/bin/sh", "/scripts/mc-transfer.sh"]
+    environment: {SSL_CERT_FILE: /run/secrets/internal_ca_cert}
+    secrets: [internal_ca_cert, minio_backup_access_key, minio_backup_secret_key]
+    volumes: ["./deploy/backup/mc-transfer.sh:/scripts/mc-transfer.sh:ro"]
+    tmpfs: [/tmp]
+    networks: [storage]
+```
+Networks: `storage: {internal: true}`. Volumes: `minio_data: {}`. Secrets: `minio_root_user`, `minio_root_password`,
+`minio_backup_access_key`, `minio_backup_secret_key` (`./secrets/<name>`). `init-secrets.sh`: `gen minio_root_user 20`,
+`gen minio_root_password 48`, `gen minio_backup_access_key 20`, `gen minio_backup_secret_key 48` (alphanumeric, so safe in
+`MC_HOST_` URLs). `loadtest.yml`: add `minio`, `minio-init` and `mc-backup` to the `never-in-loadtest` overrides, give `storage`
+the subnet `172.31.247.0/24`, and map the four secrets to `./secrets-loadtest/`. `prod.yml` header command and
+`docs/ops/deploy.md`: add `--profile storage`. Nothing joins `storage` except these three services; backend, worker and nginx do not.
+
+#### 7c.3 Documentation
+
+* `docs/ops/backup-restore.md`: a new **"Storage tiers"** section (hot, warm, cold, cloud/static table from D44, with what lives
+  where, retention and who can delete); the warm-tier install (`up -d minio minio-init` with `--profile storage`); the
+  **restore from warm** procedure (`fetch-warm.sh dumps/<file> /srv/restore`, then `restore.sh`); the **erasure replay**
+  step (D45) as a mandatory checklist item before reopening after any restore; the WORM verification commands from the acceptance list below.
+* `docs/ops/vault.md`: production renders the four MinIO secrets and the internal TLS leaves from Vault (KV and PKI), with the same file names.
+* `docs/ops/key-rotation.md`: internal certificate renewal (`gen-internal-certs.sh --renew <leaf>`, then recreate that one service);
+  CA rollover (put the old and new CA in `ca.crt` during overlap); rotation of the MinIO backup-writer key (`mc admin user add` with the new
+  secret, then update the file).
+
+#### Acceptance criteria (WP7c)
+
+* `docker compose $LIVE --profile storage up -d minio minio-init`: `minio` is healthy and `minio-init` exits 0. Nothing else is recreated
+  (`docker compose ps` shows the same container start times for backend, nginx, redis and postgres).
+* No published port: `docker compose $LIVE --profile storage config` shows no `ports:` on minio. From the backend container,
+  `minio` does not resolve and cannot be reached (it is not on `storage`).
+* A manual run of `pg-dump-nightly.sh` (on the backup host, or Git Bash as in the 2026-11-29 drill) uploads 9 objects; `mc retention
+  info` on each shows COMPLIANCE with a retain-until about 30 days ahead; the dashboard shows "Immutable copy" OK.
+* **WORM proofs**, recorded with their exact error text:
+  (1) the backup writer cannot `mc rm` an object (AccessDenied);
+  (2) **root** cannot `mc rm --version-id <id>` a locked version ("WORM protected" or "object is locked");
+  (3) root cannot shorten (`mc retention set COMPLIANCE 1d`) or clear the retention;
+  (4) root cannot `mc rb --force` the bucket;
+  (5) the writer cannot call `mc admin user list`;
+  (6) a `put` of an existing name creates a new version and the old version is still there.
+* **Restore from warm:** `fetch-warm.sh` for last night's dump, then `restore.sh` scratch mode succeeds (signature, AES256 check,
+  verification) and records `restore_test ok`. Time it against RTO 4 h.
+* Trivy image scan of the two images is recorded. Shellcheck is clean on the new and changed scripts. All three test
+  commands are green (dashboard and command changes).
+
+---------------------------------------------------------------------------------------------------
+
+### 7.3 RTM rows after WP7 (update `docs/RTM.md` when each WP lands)
+
+| Row | Now | After | Change in the Verification column |
+|---|---|---|---|
+| M07-01 | Met with deviation | Met with deviation (clamd, Mailpit only) | `test_internal_tls.py`, `check-internal-tls.sh` output |
+| M08-03 | Partial | Met with deviation (D42) | same |
+| 5.1 | Met with deviation | Met | same plus network membership (gateway tier not on `data`) |
+| M07-02 | Partial | Met with deviation (D43) | `test_crypto_grade_text.py`, migration test |
+| M09-01 | Not implemented | Met with deviation (D44) | WP7c tier docs and compose |
+| M09-02 | Partial | Met with deviation (D44) | WORM proofs, restore-from-warm drill |
+| M06-07, M07-05 | Not implemented | Not implemented (D45) | justification cites D45 |
+| M05-01 residual, section 5 items 4 and 5 | Bandit "High" | 0 High; D42 to D45 recorded | Bandit before/after evidence |
+| L5, L6 layer rows | deviations cite "no mTLS", "no cloud object store" | cite D42, D44 | |
+
+### 7.4 Residual risks (append to section 4 and SPEC.md section 13)
+
+11. **Same-host WORM** (D44): host root can still destroy the MinIO volume or change the clock; the offline drive is the last line.
+12. **Plaintext internal hops left:** worker to clamd (no TLS in clamd) and the temporary Mailpit SMTP hop (R19).
+13. **Grades have no RLS**; numeric scores are plaintext (D43). A bug in an app-side scope check is caught by tests and
+    pgAudit, not by the database.
+14. **Internal certificates expire after 397 days**, and the CA key sits in `./secrets` on the host (production: Vault PKI with an
+    offline root). `--check` belongs in the monthly ops checklist.
+15. **WP7a cutover** signs every user out once, and so does any later Redis restart (fact 5).
+16. **Erasure and immutable backups** (D45): erased data persists for at most 35 days in encrypted backups. Restore requires the
+    manual erasure replay.
+17. **MinIO upstream is in maintenance mode**: security fixes depend on Chainguard's rebuilds. Re-pin the digest monthly.
+
+### 7.5 Documentation that becomes stale (update after the relevant WP lands)
+
+| File | Statement | After |
+|---|---|---|
+| `docker-compose.yml` header | network list (no `storage`), Redis "password-protected" only | WP7a, WP7c |
+| `docs/SPEC.md` sections 3, 4, 10, 13 | plain nginx-to-gunicorn and Redis hops; no internal CA; no MinIO | WP7a, WP7c |
+| `docs/SPEC.md` section 7 | `grade_history.reason`, `grade_change_requests.reason/decision_note` as TEXT (now `*_enc` BYTEA) | WP7b |
+| `docs/ops/deploy.md`, `hardening.md` | cert generation, `--profile storage`, Redis non-root | WP7a, WP7c |
+| `docs/ops/key-rotation.md` | rotation as `lms_app` only; no internal-cert procedure | WP7a, WP7b |
+| `docs/ops/backup-restore.md` | copies list (no warm tier), no erasure replay | WP7c |
+| `docs/RTM.md` | rows in 7.3; "Not implemented P3" header line; section 5 items 4 and 5 | all |
+| `docs/REPORT.md`, Security Evaluation Report, risk register R05, R07, R14, R18 | internal links plain; no WORM; Bandit "High" | all |

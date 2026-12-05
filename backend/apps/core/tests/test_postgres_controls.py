@@ -115,7 +115,7 @@ def test_insert_only_triggers(world, postgres_only):
     )
     GradeHistory.objects.create(grade=grade, new_score=1, changed_by=world.instructor_cs, reason="initial")
     with pytest.raises(DatabaseError), transaction.atomic():
-        GradeHistory.objects.filter(grade=grade).update(reason="rewritten")
+        GradeHistory.objects.filter(grade=grade).update(new_score=2)
 
 
 @pytest.mark.parametrize("enrolment_status, on_x_expected", [("ACTIVE", False), ("WITHDRAWN", True)])

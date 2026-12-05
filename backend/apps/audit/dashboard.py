@@ -81,8 +81,8 @@ def _token_events(since) -> dict:
 def _uploads() -> dict:
     if connection.vendor == "postgresql":
         # RLS hides other people's files from the auditor; the SECURITY DEFINER function returns counts only.
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT scan_status, n FROM submission_file_scan_counts()")
+        with connection.cursor() as cursor:  # nosemgrep -- SECURITY DEFINER aggregate, fixed SQL
+            cursor.execute("SELECT scan_status, n FROM submission_file_scan_counts()")  # nosemgrep -- fixed SQL
             counts = {status: n for status, n in cursor.fetchall()}
     else:
         counts = dict(SubmissionFile.objects.values_list("scan_status").annotate(n=Count("id")))

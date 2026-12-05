@@ -21,7 +21,7 @@ from apps.academics.models import (CourseOffering, Department, Enrolment, Enrolm
                                    RoleInCourse, Term)
 from apps.accounts.models import Consent, MfaFactor, MfaRecoveryCode, RefreshToken, RevokeReason, User, UserProfile, UserSession, UserStatus
 from apps.accounts.services.sessions import revoke_user_sessions
-from apps.assessment.models import Grade, GradeStatus, QuizAttempt, Submission, SubmissionFile
+from apps.assessment.models import Grade, GradeChangeRequest, GradeStatus, QuizAttempt, Submission, SubmissionFile
 from apps.audit.services import Outcome, record
 from apps.core.db import GUC_NAME, rls_user, set_rls_user
 from apps.core.exceptions import Conflict
@@ -66,8 +66,8 @@ def _redact_file_names(user: User) -> None:
     the caller's own RLS user (the DPO handling the request, or nobody for the retention task) is restored."""
     previous = ""
     if connection.vendor == "postgresql":
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT current_setting(%s, true)", [GUC_NAME])
+        with connection.cursor() as cursor:  # nosemgrep -- reads the RLS GUC, fixed SQL
+            cursor.execute("SELECT current_setting(%s, true)", [GUC_NAME])  # nosemgrep -- fixed SQL, bound parameter
             previous = cursor.fetchone()[0] or ""
     with rls_user(user.pk):
         SubmissionFile.objects.filter(student=user).update(original_filename="redacted")
@@ -258,6 +258,16 @@ def build_export(user: User) -> dict:
              "assessment_id": str(g.assessment_id), "score": f"{g.score:.2f}"}
             for g in Grade.objects.filter(enrolment__user=user, status=GradeStatus.PUBLISHED)
             .select_related("enrolment__offering__course").order_by("created_at", "id")
+        ],
+        # requests the user made about their OWN grades (a student's appeals), with the (encrypted at rest) reason
+        # and decision note; staff correction requests about other students are third-party data (Art. 15(4))
+        "grade_requests": [
+            {"id": str(r.pk), "grade_id": str(r.grade_id), "kind": r.kind, "reason": r.reason,
+             "status": r.status, "decision_note": r.decision_note or "",
+             "decided_at": r.decided_at.isoformat() if r.decided_at else None,
+             "created_at": r.created_at.isoformat()}
+            for r in GradeChangeRequest.objects.filter(requested_by=user, grade__enrolment__user=user)
+            .order_by("created_at", "id")
         ],
         "submissions": [
             {"assignment_id": str(s.assignment_id), "answer_html": s.answer_html_sanitised,

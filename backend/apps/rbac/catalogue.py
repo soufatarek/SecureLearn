@@ -194,7 +194,8 @@ def validate_catalogue() -> None:
         resource, _, action = code.partition(".")
         if not resource or not action:
             raise ValueError(f"bad permission code {code!r}")
-    assert set(ROLE_PERMISSIONS) == set(ROLES) == set(ROLE_ALLOWED_SCOPES)
+    if not (set(ROLE_PERMISSIONS) == set(ROLES) == set(ROLE_ALLOWED_SCOPES)):
+        raise ValueError("ROLE_PERMISSIONS, ROLES and ROLE_ALLOWED_SCOPES must list the same roles")
 
 
 def sync_catalogue(Role, Permission, RolePermission) -> dict[str, int]:

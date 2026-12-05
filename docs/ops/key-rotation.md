@@ -17,6 +17,10 @@ Rotate at least yearly, and immediately after suspected key exposure.
    compare-and-swap writes (a row edited concurrently is skipped and picked up on the next run), no plaintext
    logged, one audit row `crypto.rotate_field_keys` per run (counts only). The exit status is non-zero if any value
    could not be decrypted (usually a missing historic key).
+   `grade_history` is insert-only (an UPDATE trigger blocks rewrites), so the backend (`lms_app`) skips it, reports
+   `skipped_insert_only` and exits non-zero with a pointer here. Run the command a second time as the table owner:
+   `docker compose -f docker-compose.yml -f deploy/compose/prod.yml -f deploy/compose/mailcatcher.yml run --rm --no-deps migrate python manage.py rotate_field_keys`. `--report` must show no rows on the old key id
+   (for all columns, including `grade_history.reason_enc`) before the old key is removed.
 6. Repeat step 4: it must list only `k2`. Keep `k1` for the backup retention period (35 days): older backups need it
    to be readable; archive it in Vault with a retire date.
 7. Remove `k1` from the active key set only after the last backup that still contains `k1` data has expired or been

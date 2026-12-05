@@ -96,7 +96,7 @@ def pending_file_refs(older_than_seconds: int = 300) -> list[tuple[str, str]]:
     """(file_id, student_id) of files PENDING for longer than ``older_than_seconds``. On Postgres this goes
     through the SECURITY DEFINER function (the worker has no RLS view of other students' rows)."""
     if connection.vendor == "postgresql":
-        with connection.cursor() as cursor:
+        with connection.cursor() as cursor:  # nosemgrep -- SECURITY DEFINER lookup, fixed SQL
             cursor.execute("SELECT id, student_id FROM pending_submission_file_refs(%s)",  # nosemgrep -- fixed SQL, bound parameter
                            [older_than_seconds])
             return [(str(i), str(s)) for i, s in cursor.fetchall()]

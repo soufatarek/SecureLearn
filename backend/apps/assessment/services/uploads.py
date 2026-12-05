@@ -458,7 +458,7 @@ def _known_storage_names(names: list[uuid.UUID]) -> set[uuid.UUID]:
     if not names:
         return set()
     if connection.vendor == "postgresql":
-        with connection.cursor() as cursor:
+        with connection.cursor() as cursor:  # nosemgrep -- SECURITY DEFINER lookup, fixed SQL
             cursor.execute("SELECT known_submission_file_storage(%s::uuid[])",  # nosemgrep -- fixed SQL, bound parameter
                            [[str(n) for n in names]])
             return {uuid.UUID(str(r[0])) for r in cursor.fetchall()}
