@@ -46,3 +46,7 @@ SKIPPED. The auditor login (no MFA factor registered) was refused with 400 and t
 
 ### 8 MinIO
 minio healthy; init reports bucket `securelearn-backups`, mode COMPLIANCE, 30 days. No backup was run.
+
+## Follow-up: frontend DOMPurify 3.5.1 (21:36 UTC)
+
+After PR #3 CI fixed npm audit (dompurify 3.4.18 -> 3.5.1, GHSA-hrxw-jjj6-2g2j), the nginx image was rebuilt (`build nginx`) and recreated with `up -d --no-deps nginx`, then the WAF recreated. Rollback tag: `securelearn-nginx:pre-dompurify`. nginx healthy, public health 200, https://securelearn.online/ now serves bundle `assets/index-Dx2dvJEz.js`, which contains DOMPurify 3.5.1.
