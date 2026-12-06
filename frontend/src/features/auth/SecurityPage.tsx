@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
+import { QRCodeSVG } from 'qrcode.react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useAuth } from '@/auth/AuthContext'
@@ -295,11 +296,24 @@ function TotpConfirm({
   return (
     <form onSubmit={onSubmit} noValidate className="space-y-3 rounded-md border border-slate-200 p-4">
       <p className="text-sm text-slate-800">
-        Add this key to your authenticator app (choose &quot;enter a setup key&quot;), then enter the 6-digit code it shows.
-        The key is displayed only now.
+        Scan this QR code with your authenticator app, then enter the 6-digit code it shows. This QR code and key are shown
+        only once.
       </p>
+      <div className="inline-block rounded bg-white p-1">
+        <QRCodeSVG
+          value={setup.otpauth_uri}
+          size={200}
+          level="M"
+          marginSize={4}
+          bgColor="#ffffff"
+          fgColor="#000000"
+          role="img"
+          aria-label="QR code for authenticator app setup"
+        />
+      </div>
+      <p className="text-sm text-slate-800">Can&apos;t scan? Enter this key manually:</p>
       <p className="break-all rounded bg-slate-100 p-2 font-mono text-sm" aria-label="Setup key">
-        {setup.secret}
+        {setup.secret.replace(/\s+/g, '').replace(/(.{4})(?=.)/g, '$1 ')}
       </p>
       <ErrorBanner error={error} />
       <TextField

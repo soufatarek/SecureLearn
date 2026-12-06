@@ -23,13 +23,9 @@ frontend/dist/
 .DS_Store
 Thumbs.db
 # AI assistant / agent tooling (local only)
-.claude/
-CLAUDE.md
-CLAUDE.local.md
 AGENTS.md
 .codex/
 .mcp.json
-.claude-mem/
 
 # load-test credentials for synthetic accounts (mint_loadtest_sessions output)
 loadtest/out/

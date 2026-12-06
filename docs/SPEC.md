@@ -3,7 +3,7 @@
 Source of truth for requirements: `docs/milestone1-design.txt`. This spec turns that design into
 an implementable plan, records every decision or deviation, and splits the remaining work into
 independent work packages (section 11). Builders follow this file; when it is silent, the design
-document wins; when both are silent, ask (report `ESCALATE:`), do not guess.
+document wins; when both are silent, stop and raise the question; do not guess.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -150,16 +150,16 @@ Database roles (created by `deploy/postgres/init/01-roles.sh`):
 | `lms_readonly` | reporting/QA | SELECT |
 | `lms_audit` | auditors' tooling | SELECT on `audit_logs` |
 
-Django middleware order (`config/settings/base.py`) — do not reorder:
+Django middleware order (`config/settings/base.py`); do not reorder:
 
-1. `core.RequestIDMiddleware` – request ID (reuses nginx `X-Request-ID` if well-formed), client IP
-2. `core.BodySizeLimitMiddleware` – 413 above 1 MB (above `UPLOAD_MAX_REQUEST_BODY_BYTES`, 10 MiB + 256 KiB, for `POST` to the coursework upload route)
-3. `audit.services.AuditFlushMiddleware` – writes buffered DENIED/ERROR audit rows after the view transaction
+1. `core.RequestIDMiddleware`: request ID (reuses nginx `X-Request-ID` if well-formed), client IP
+2. `core.BodySizeLimitMiddleware`: 413 above 1 MB (above `UPLOAD_MAX_REQUEST_BODY_BYTES`, 10 MiB + 256 KiB, for `POST` to the coursework upload route)
+3. `audit.services.AuditFlushMiddleware`: writes buffered DENIED/ERROR audit rows after the view transaction
 4. Django `SecurityMiddleware`, `csp.CSPMiddleware`, `core.SecurityHeadersMiddleware` (Permissions-Policy, `Cache-Control: no-store` on /api)
 5. Sessions, Common, CSRF, Authentication
-6. `accounts.SessionPolicyMiddleware` – rejects sessions not in the registry, revoked, expired, older than 8 h, or of non-ACTIVE users
-7. `core.QueryParamAllowlistMiddleware` – 400 for undeclared or repeated query parameters on `/api/` (D31)
-8. `core.DatabaseUserContextMiddleware` – sets log context and the RLS GUC; clears it afterwards
+6. `accounts.SessionPolicyMiddleware`: rejects sessions not in the registry, revoked, expired, older than 8 h, or of non-ACTIVE users
+7. `core.QueryParamAllowlistMiddleware`: 400 for undeclared or repeated query parameters on `/api/` (D31)
+8. `core.DatabaseUserContextMiddleware`: sets log context and the RLS GUC; clears it afterwards
 9. Clickjacking
 
 ---------------------------------------------------------------------------------------------------
@@ -224,8 +224,8 @@ Each scoped model declares `rbac = ScopePaths(faculty=…, department=…, offer
 Allowed scope per role: STUDENT {UNIVERSITY}; INSTRUCTOR {COURSE, DEPARTMENT}; HOD {DEPARTMENT,
 FACULTY}; REGISTRAR {UNIVERSITY, FACULTY}; AUDITOR {UNIVERSITY}; SYSADMIN {UNIVERSITY}.
 
-Who can grant (`GRANTABLE_ROLES`): via `role.grant` — SYSADMIN → any role (API refuses SYSADMIN,
-see D13), REGISTRAR → STUDENT, INSTRUCTOR; via `instructor.assign` — HOD → INSTRUCTOR within
+Who can grant (`GRANTABLE_ROLES`): via `role.grant`: SYSADMIN → any role (API refuses SYSADMIN,
+see D13), REGISTRAR → STUDENT, INSTRUCTOR; via `instructor.assign`: HOD → INSTRUCTOR within
 scope. Never to oneself (service + DB CHECK).
 
 ### 5.2 Catalogue and matrix
@@ -364,7 +364,7 @@ Rules (a verifier checks every one):
 * **R-THROTTLE** Login/MFA/reset views: `throttle_scope = "auth"`; exports: `"export"`; messages
   and forum posts: `"message"`.
 * **R-ERRORS** Raise DRF exceptions (`ValidationError({"field": [...]})`, `PermissionDenied`,
-  `NotFound`) – the global handler produces the error envelope. Business-rule conflicts use
+  `NotFound`); the global handler produces the error envelope. Business-rule conflicts use
   HTTP 409 with `raise Conflict("message")` defined in your app as
   `class Conflict(APIException): status_code = 409; default_code = "conflict"`. Django
   `ValidationError` → 400 and `IntegrityError` → 409 are mapped globally (D21).
@@ -453,13 +453,13 @@ FKs to users use `ON DELETE PROTECT` (users are soft-deleted / anonymised, never
 | data_subject_requests (E2, privacy) | id, user_id, type, status, details, handled_by, completed_at, handler_note | handled_by ≠ user_id; enums |
 
 Schema changes: only via the architect. A builder who needs one stops and reports
-`ESCALATE: schema change needed — <table/column/why>`.
+`QUESTION: schema change needed — <table/column/why>`.
 
 ---------------------------------------------------------------------------------------------------
 
 ## 8. Per-app API specification
 
-Notation: `METHOD path` — permission — scope/business rules. Paths are relative to the app prefix.
+Notation: `METHOD path`, permission, scope/business rules. Paths are relative to the app prefix.
 "SELF" = `IsActiveUser`, acts on `request.user` only. "PUBLIC" = `AllowAny` (still CSRF-checked on
 writes, still throttled).
 
@@ -471,7 +471,7 @@ Foundation already provides: models, `SessionPolicyMiddleware`, `services/sessio
 
 | Endpoint | Access | Rules |
 |---|---|---|
-| `POST login/` | PUBLIC, throttle `auth` | Body `{email, password, turnstile_token?}`. Unknown email → run a dummy `check_password` (timing parity) → 400 `invalid_credentials`. Wrong password, locked (`locked_until > now`), non-ACTIVE → same 400 `invalid_credentials` message. Failure: `failed_logins += 1` and record the window start in cache `login_fail_window:<user_id>` (TTL 15 min); at ≥ `LOGIN_CAPTCHA_THRESHOLD` (3) require a valid Turnstile token (verify server-side at `https://challenges.cloudflare.com/turnstile/v0/siteverify`, fixed URL, requiring `success: true` and a hostname in `TURNSTILE_EXPECTED_HOSTNAMES`; CAPTCHA applies **iff `settings.TURNSTILE_ENABLED`** — never infer "disabled" from an empty secret; when enabled and Cloudflare is unreachable, fail closed); at ≥ 5 within 15 min set `locked_until = now + 15 min`. Audit `auth.login` DENIED/SUCCESS. Success with an MFA factor: store pre-auth `{"uid", "at"}` in session key `_sl_preauth` (TTL `MFA_PREAUTH_TTL_SECONDS`), `cycle_key()`, respond `{"mfa_required": true, "methods": [...]}`; no login yet. Success without factors: `start_session()`, reset counters, respond `{"mfa_required": false, "mfa_enrolment_required": <bool>, "access_token", "token_type": "Bearer", "expires_in"}` and set the refresh cookie (WP3); the flag is true for a staff account while `MFA_REQUIRED_FOR_STAFF`, and that session is **enrolment-only** (see below). Response includes `captcha_required` when applicable. |
+| `POST login/` | PUBLIC, throttle `auth` | Body `{email, password, turnstile_token?}`. Unknown email → run a dummy `check_password` (timing parity) → 400 `invalid_credentials`. Wrong password, locked (`locked_until > now`), non-ACTIVE → same 400 `invalid_credentials` message. Failure: `failed_logins += 1` and record the window start in cache `login_fail_window:<user_id>` (TTL 15 min); at ≥ `LOGIN_CAPTCHA_THRESHOLD` (3) require a valid Turnstile token (verify server-side at `https://challenges.cloudflare.com/turnstile/v0/siteverify`, fixed URL, requiring `success: true` and a hostname in `TURNSTILE_EXPECTED_HOSTNAMES`; CAPTCHA applies **iff `settings.TURNSTILE_ENABLED`**; never infer "disabled" from an empty secret; when enabled and Cloudflare is unreachable, fail closed); at ≥ 5 within 15 min set `locked_until = now + 15 min`. Audit `auth.login` DENIED/SUCCESS. Success with an MFA factor: store pre-auth `{"uid", "at"}` in session key `_sl_preauth` (TTL `MFA_PREAUTH_TTL_SECONDS`), `cycle_key()`, respond `{"mfa_required": true, "methods": [...]}`; no login yet. Success without factors: `start_session()`, reset counters, respond `{"mfa_required": false, "mfa_enrolment_required": <bool>, "access_token", "token_type": "Bearer", "expires_in"}` and set the refresh cookie (WP3); the flag is true for a staff account while `MFA_REQUIRED_FOR_STAFF`, and that session is **enrolment-only** (see below). Response includes `captcha_required` when applicable. |
 | `POST login/mfa/totp/` | PUBLIC (needs valid `_sl_preauth`), throttle `auth` | `{code}`; `pyotp.TOTP(secret).verify(code, valid_window=1)`; reject reuse of the same time-step (cache `totp_used:<factor_id>:<step>`). 5 wrong codes → drop pre-auth. On success `start_session()`. Audit `auth.mfa`. |
 | `POST login/mfa/webauthn/options/`, `POST login/mfa/webauthn/verify/` | PUBLIC (pre-auth) | py_webauthn authentication ceremony; challenge in session; `rp_id=WEBAUTHN_RP_ID`, `expected_origin=FRONTEND_ORIGIN`; update `sign_count`, reject counter regression. |
 | `POST login/mfa/recovery/` | PUBLIC (pre-auth), throttle `auth` | WP4, D37: `{code}`; attempt limiter as the other second steps; `normalise` (malformed counts as a failure) then single-use `consume`; failure through the same path as a wrong TOTP (5 drop the pre-auth state); success marks the session MFA-verified (D26) and issues tokens. Audit `auth.mfa.recovery`; e-mail notice `recovery_code_used` (never the code). `login/` lists `"recovery"` in `methods` while codes remain. |
@@ -696,7 +696,7 @@ PUBLISHED grades are never changed by PATCH (409 `published_immutable`).
 ## 10. Change control (FROZEN files)
 
 Builders must not edit these. Need a change? Stop and report
-`ESCALATE: foundation change needed — <file> — <reason>`.
+`QUESTION: foundation change needed — <file> — <reason>`.
 
 * `backend/config/**`, `backend/conftest.py`, `backend/requirements*.txt`, `backend/pyproject.toml`
 * `backend/apps/*/models.py`, `backend/apps/*/migrations/**`, `backend/apps/*/apps.py`

@@ -102,6 +102,96 @@ def test_middleware_sets_and_clears_rls_guc(world, postgres_only, client_for):
         assert cursor.fetchone()[0] in ("", None)
 
 
+@pytest.mark.urls("apps.core.tests.urls")
+def test_middleware_resets_a_stale_rls_guc_for_anonymous_requests(world, postgres_only, api_client, client_for):
+    """Persistent connections (CONN_MAX_AGE): a value left on the connection by an earlier request must not reach
+    an anonymous request's view, and an authenticated request sees only its own user."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT set_config('app.current_user_id', %s, false)", [str(world.student_other.pk)])
+    assert api_client.get("/probe/guc-anon/").json()["guc"] in ("", None)
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT set_config('app.current_user_id', %s, false)", [str(world.student_other.pk)])
+    assert client_for(world.student).get("/probe/guc/").json()["guc"] == str(world.student.pk)
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT current_setting('app.current_user_id', true)")
+        assert cursor.fetchone()[0] in ("", None)
+
+
+def _session_guc():
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT current_setting('app.current_user_id', true)")
+        return cursor.fetchone()[0]
+
+
+@pytest.fixture
+def pg_autocommit(request, transactional_db):
+    """Real autocommit semantics (transaction=True): one connection reused across requests, like CONN_MAX_AGE > 0.
+
+    serialized_rollback (on the marks) restores the migration-seeded rows each flush removes; sync_rbac is belt and braces.
+    """
+    if connection.vendor != "postgresql":
+        pytest.skip("PostgreSQL-only control (run via docker compose)")
+    from django.core.management import call_command
+
+    call_command("sync_rbac")
+    return request.getfixturevalue("world")
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+@pytest.mark.urls("apps.core.tests.urls")
+def test_view_exception_does_not_leave_rls_guc(pg_autocommit, client_for, api_client):
+    world = pg_autocommit
+    client = client_for(world.student)
+    client.raise_request_exception = False
+    assert client.get("/probe/guc-boom/").status_code == 500
+    assert _session_guc() in ("", None)
+    assert api_client.get("/probe/guc-anon/").json()["guc"] in ("", None)
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+@pytest.mark.urls("apps.core.tests.urls")
+def test_swallowed_db_error_in_atomic_request_does_not_leave_rls_guc(pg_autocommit, client_for, api_client):
+    world = pg_autocommit
+    client = client_for(world.student)
+    client.raise_request_exception = False
+    client.get("/probe/db-error/")
+    assert _session_guc() in ("", None)
+    assert api_client.get("/probe/guc-anon/").json()["guc"] in ("", None)
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+@pytest.mark.urls("apps.core.tests.urls")
+def test_committed_stale_rls_guc_is_reset_for_anonymous_and_authenticated(pg_autocommit, client_for, api_client):
+    from apps.core.db import set_rls_user
+
+    world = pg_autocommit
+    set_rls_user(world.student_other.pk)  # autocommit: the value is committed on the session
+    assert api_client.get("/probe/guc-anon/").json()["guc"] in ("", None)
+    set_rls_user(world.student_other.pk)
+    assert client_for(world.student).get("/probe/guc/").json()["guc"] == str(world.student.pk)
+    assert _session_guc() in ("", None)
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+def test_rls_user_in_rolled_back_atomic_leaves_guc_empty(pg_autocommit):
+    from apps.core.db import rls_user
+
+    world = pg_autocommit
+    with pytest.raises(RuntimeError), transaction.atomic():
+        with rls_user(world.student.pk):
+            raise RuntimeError
+    assert _session_guc() in ("", None)
+
+
+def test_persistent_connections_are_bounded():
+    from django.conf import settings
+
+    db = settings.DATABASES["default"]
+    if db["ENGINE"] != "django.db.backends.postgresql":
+        pytest.skip("PostgreSQL settings only")
+    assert 0 <= db["CONN_MAX_AGE"] <= 3600 and db["CONN_HEALTH_CHECKS"] is True
+
+
 def test_insert_only_triggers(world, postgres_only):
     record("pg.trigger", actor=world.registrar)
     with pytest.raises(DatabaseError), transaction.atomic():

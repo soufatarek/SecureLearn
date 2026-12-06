@@ -98,11 +98,21 @@ def build_student_progress(user) -> list[dict]:
     enrolments = student_enrolments(user.pk).select_related("offering__course", "offering__term").order_by(
         "offering__term__start_date", "offering__course__code")
     finals = {g.enrolment_id: g for g in published_final_grades(student_enrolments(user.pk))}
+    enrolments = list(enrolments)
+    ids = [e.offering_id for e in enrolments]
+    # One grouped query per measure instead of three per enrolment (N+1, k6 endpoint /records/my/progress/).
+    # order_by() drops the models' default ordering, which would otherwise be added to the GROUP BY.
+    totals = dict(Assignment.objects.filter(offering_id__in=ids).order_by()
+                  .values_list("offering_id").annotate(n=Count("id")))
+    submitted_by = dict(Submission.objects.filter(student_id=user.pk, assignment__offering_id__in=ids).order_by()
+                        .values_list("assignment__offering_id").annotate(n=Count("id")))
+    attendance = {row["offering_id"]: row for row in
+                  Attendance.objects.filter(offering_id__in=ids, user_id=user.pk).order_by().values("offering_id")
+                  .annotate(total=Count("id"), attended=Count("id", filter=Q(status__in=ATTENDED)))}
     for e in enrolments:
-        total = Assignment.objects.filter(offering_id=e.offering_id).count()
-        submitted = Submission.objects.filter(student_id=user.pk, assignment__offering_id=e.offering_id).count()
-        att = Attendance.objects.filter(offering_id=e.offering_id, user_id=user.pk).aggregate(
-            total=Count("id"), attended=Count("id", filter=Q(status__in=ATTENDED)))
+        total = totals.get(e.offering_id, 0)
+        submitted = submitted_by.get(e.offering_id, 0)
+        att = attendance.get(e.offering_id, {"total": 0, "attended": 0})
         final = finals.get(e.id)
         items.append({
             "offering_id": str(e.offering_id),

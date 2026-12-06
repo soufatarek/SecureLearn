@@ -249,4 +249,22 @@ outside `apps/core`/migrations, `mark_safe`, `dangerouslySetInnerHTML`, web stor
 `CI gate` aggregates all of them: mark it as the **required status check** in branch protection (also require a
 review and linear history, and disable force pushes).
 
+Database connections are persistent: `DB_CONN_MAX_AGE` (seconds, default 60, allowed 0 to 3600; 0 means one connection per
+request) with `CONN_HEALTH_CHECKS` on. Each gunicorn thread keeps at most one connection per alias (`default`, `audit`), so
+8 workers x 2 threads use up to 32 Postgres connections plus the worker's; keep `max_connections` (default 100) above that.
+The RLS user (`app.current_user_id`) is session-scoped, so `DatabaseUserContextMiddleware` sets it, or clears it for anonymous
+requests, at the start of every request and clears it afterwards (test `test_middleware_resets_a_stale_rls_guc_for_anonymous_requests`).
+Measured effect: `docs/evidence/loadtest/2026-12-06/RESULTS.md`.
+
+The connection budget assumes `GUNICORN_THREADS=2` (8 workers x 2 threads x 2 aliases + the Celery worker is about 40 of the
+default `max_connections` 100); raise `max_connections` if you raise the thread count. Django checks connection age only at
+request start and finish, so an idle thread keeps its connection until the gunicorn worker is recycled (`max_requests=2000`);
+`DB_CONN_MAX_AGE` is not a hard lifetime. If the app is ever served via ASGI, set `DB_CONN_MAX_AGE=0` (persistent connections
+are not safe there).
+
+Persistent connections keep the credentials and role settings they authenticated with. After rotating the `lms_app` password,
+or in an incident running `ALTER ROLE lms_app NOLOGIN` or `ALTER ROLE lms_app SET ...`, restart the backend and worker
+containers (or run `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'lms_app';`), otherwise existing
+sessions continue with the old password and settings.
+
 Database: the `lms_app` role has `idle_in_transaction_session_timeout = 60s` (set in `deploy/postgres/init/01-roles.sh`; on an existing volume run `ALTER ROLE lms_app SET idle_in_transaction_session_timeout = '60s';` once) so a stalled request cannot hold row locks indefinitely.

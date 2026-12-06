@@ -4,7 +4,7 @@ Source of requirements: `docs/KH6000CMD_Enterprise_SRS_and_Rubric_v3.docx` (SRS-
 This file closes the gaps between the built system (`docs/SPEC.md`) and that SRS. It is written for
 builders: each work package (WP) below can be implemented and verified on its own, in the order given
 in section 2. Where this file is silent, `docs/SPEC.md` (sections 6.1 to 6.3: R-PERM, R-SCOPE, R-OWNER,
-R-AUDIT, R-SQL, R-ERRORS ...) applies unchanged. If both are silent, stop and report `ESCALATE:`.
+R-AUDIT, R-SQL, R-ERRORS ...) applies unchanged. If both are silent, stop and raise the question.
 
 Branch: `milestone3-srs-conformance`. Deadline: 13 December 2026. Keep every change minimal.
 
@@ -1866,8 +1866,8 @@ fails with a lock timeout, it rolled back cleanly (nothing changed, trigger stil
 
 #### Acceptance criteria (WP7b)
 
-* All three test commands are green. The verifier passes, and the architect reviews the diff (crypto, migration and DB code:
-  CLAUDE.md rule 3).
+* All three test commands are green. The verifier passes, and the architect reviews the diff (crypto, migration and DB code
+  need both).
 * On the live DB after deployment: `information_schema.columns` shows `reason_enc`/`decision_note_enc` (`bytea`) and no
   plaintext `reason`/`decision_note` column on either table; `SELECT count(*) FROM grade_change_requests WHERE reason_enc IS NULL`
   gives 0; the UI shows appeal reasons and notes as before.

@@ -1,7 +1,7 @@
 # Logging, Loki, Wazuh
 
-Policy (design section 6): JSON logs in UTC with request ID, user, role, IP, outcome; **12 months retention, 90 days
-hot**; readable only by Security Auditor and System Administrator; shipped to a separate host so a compromised
+Policy (design section 6): JSON logs in UTC with request ID, user, role, IP, outcome; 12 months retention, 90 days
+hot; readable only by Security Auditor and System Administrator; shipped to a separate host so a compromised
 application host cannot erase its own trail. Application logs exclude secrets and personal data (redaction in
 `apps/core/logging.py`, `pgaudit.log_parameter=off`, promtail `replace` stage as a second filter). The WAF is the
 exception described below: it can record fragments of user input that trigger a rule.
@@ -17,8 +17,8 @@ exception described below: it can record fragments of user input that trigger a 
 
 Backup outcomes are audit rows by the `SERVICE:backup` actor (`backup.dump.ok`, `backup.base.failed`,
 `backup.restore_test.ok` ...), written by `manage.py record_backup_event` and shown on the CISO dashboard (`GET audit/dashboard/`).
-**Critical SIEM rule (demo seeding in production).** Any audit row with `actor_role` `SERVICE:demo-seed` or
-`SERVICE:loadtest`, and any `mfa.totp.enrol` row with no actor (`actor_id` empty), is **Critical**: it means the demo seed
+Critical SIEM rule (demo seeding in production). Any audit row with `actor_role` `SERVICE:demo-seed` or
+`SERVICE:loadtest`, and any `mfa.totp.enrol` row with no actor (`actor_id` empty), is Critical: it means the demo seed
 tool created accounts with pre-enrolled TOTP secrets derived from a seed. The tools refuse to run unless every host is
 local and every user e-mail ends in `.securelearn.invalid`, so such a row on a real deployment means that guard was
 bypassed or the settings were tampered with. Treat it as a possible backdoor: preserve logs, disable the accounts,
@@ -30,7 +30,20 @@ there; alert on rows newer than the recorded seeding date.
 
 ```sh
 docker compose --profile logging up -d loki promtail
+# live host (securelearn.online): always with the live file set, and --no-deps so nothing else is recreated
+docker compose -f docker-compose.yml -f deploy/compose/prod.yml -f deploy/compose/mailcatcher.yml \
+  --profile waf --profile edge --profile storage --profile mail --profile logging up -d --no-deps --no-build loki promtail
 ```
+
+Live status: Loki and promtail run on the live stack since 6 December 2026 and a failed login reaches Loki within 10 s
+(`docs/evidence/2026-12-06-monitoring.md`). No ruler, Alertmanager or Grafana is configured, so the alert rules below are
+queries an operator runs, not pages; Loki runs on the application host, not on a separate log host; Wazuh is not deployed.
+
+* Log driver: promtail reads only Docker's `json-file` logs. Docker Desktop defaults to the `local` driver, which promtail
+  cannot read, so `deploy/compose/prod.yml` pins `json-file` (10 MB x 3) for postgres, backend, worker, nginx and waf.
+  Check with `docker inspect <container> --format '{{.HostConfig.LogConfig.Type}}'`.
+* Query from the host (Loki has no published port): `docker run --rm --network securelearn_logging curlimages/curl -s -G
+  http://loki:3100/loki/api/v1/query_range --data-urlencode 'query={job="securelearn", outcome="DENIED"}'`.
 
 * `deploy/logging/loki.yml`: single binary, filesystem store, compactor retention 8760 h (12 months).
 * `deploy/logging/promtail.yml`: reads Docker json-file logs read-only (no Docker socket), parses JSON
@@ -46,7 +59,7 @@ docker compose --profile logging up -d loki promtail
 
 ## Wazuh agent
 
-Install on the **host** (FIM and rootcheck need host visibility):
+Install on the host (FIM and rootcheck need host visibility):
 
 ```sh
 # repository and package per the Wazuh docs, with WAZUH_MANAGER and an enrolment password from Vault

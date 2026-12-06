@@ -96,6 +96,46 @@ def test_my_progress(world, client_for):
     assert cs["final_score"] == "72.00"
 
 
+def test_my_progress_counts_per_offering_in_constant_queries(world, client_for):
+    """Assignment, submission and attendance figures stay per offering after the N+1 fix (grouped queries), other
+    students' rows are not counted, and the query count does not grow with the number of enrolments."""
+    import datetime
+
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from django.utils import timezone
+
+    from apps.assessment.models import Assignment, Submission
+    from apps.delivery.models import Attendance
+
+    due = timezone.now() + datetime.timedelta(days=7)
+    cs = [Assignment.objects.create(offering=world.offering_cs, title=f"CS {n}", instructions="x", due_at=due,
+                                    max_score="100.00") for n in range(3)]
+    math = Assignment.objects.create(offering=world.offering_math, title="M", instructions="x", due_at=due,
+                                     max_score="100.00")
+    Submission.objects.create(assignment=cs[0], student=world.student, answer_html_sanitised="a")
+    Submission.objects.create(assignment=cs[1], student=world.student, answer_html_sanitised="b")
+    Submission.objects.create(assignment=math, student=world.student_other, answer_html_sanitised="c")
+    today = timezone.now().date()
+    for n, status in enumerate(["PRESENT", "LATE", "ABSENT", "PRESENT"]):
+        Attendance.objects.create(offering=world.offering_cs, user=world.student,
+                                  session_date=today - datetime.timedelta(days=n), status=status)
+    Attendance.objects.create(offering=world.offering_math, user=world.student_other, session_date=today,
+                              status="PRESENT")
+    client = client_for(world.student)
+    client.get(reverse("records:my-progress"))
+    with CaptureQueriesContext(connection) as ctx:
+        res = client.get(reverse("records:my-progress"))
+    rows = {r["course_code"]: r for r in res.data["results"]}
+    assert (rows["CS101"]["assignments_total"], rows["CS101"]["assignments_submitted"]) == (3, 2)
+    assert rows["CS101"]["attendance_rate"] == 0.75
+    assert (rows["MA101"]["assignments_total"], rows["MA101"]["assignments_submitted"]) == (1, 0)
+    assert rows["MA101"]["attendance_rate"] is None  # student_other's attendance is not the student's
+    view_queries = [q for q in ctx.captured_queries
+                    if any(t in q["sql"] for t in ('"assignments"', '"submissions"', '"attendance"'))]
+    assert len(view_queries) == 3  # one per measure, not three per enrolment
+
+
 def test_progress_report_scope_and_small_cohort_suppression(world, client_for):
     make_final(world, world.student, world.offering_cs, "72.00")
     assert client_for(world.student).get(reverse("records:report-progress")).status_code == 403

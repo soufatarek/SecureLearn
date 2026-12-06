@@ -100,6 +100,11 @@ class DatabaseUserContextMiddleware:
     """After authentication: put the user id into the log context and the Postgres RLS GUC.
 
     Must run after AuthenticationMiddleware and SessionPolicyMiddleware.
+
+    Connections are persistent (CONN_MAX_AGE) and the GUC is session-scoped, so it is written at the start of
+    EVERY request: the user's id, or empty for an anonymous request (fail closed, even if an earlier request on
+    this connection left a value behind). The anonymous reset only runs on an already open connection, so it
+    never opens one. It is cleared again afterwards.
     """
 
     def __init__(self, get_response):
@@ -111,11 +116,12 @@ class DatabaseUserContextMiddleware:
         token = set_context(user_id=user_id)
         if user_id:
             set_rls_user(user_id)
+        else:
+            clear_rls_user()
         try:
             return self.get_response(request)
         finally:
-            if user_id:
-                clear_rls_user()
+            clear_rls_user()
             reset_context(token)
 
 

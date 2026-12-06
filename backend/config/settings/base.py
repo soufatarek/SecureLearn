@@ -76,6 +76,21 @@ USE_TZ = True
 # --- Database -----------------------------------------------------------------
 # lms_app (DML only, subject to RLS) at runtime; lms_migrate only for migrations.
 DB_HOST = os.environ.get("DB_HOST")
+
+
+def _db_conn_max_age() -> int:
+    raw = os.environ.get("DB_CONN_MAX_AGE", "60").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ImproperlyConfigured("DB_CONN_MAX_AGE must be an integer number of seconds") from None
+    if not 0 <= value <= 3600:
+        # Bounded sanity range only. Django checks connection age just at request start/finish, so an idle thread keeps
+        # its connection until the worker is recycled (gunicorn max_requests=2000); see docs/ops/deploy.md.
+        raise ImproperlyConfigured("DB_CONN_MAX_AGE must be between 0 and 3600")
+    return value
+
+
 if DB_HOST:
     _db = {
         "ENGINE": "django.db.backends.postgresql",
@@ -84,7 +99,12 @@ if DB_HOST:
         "NAME": os.environ.get("DB_NAME", "securelearn"),
         "USER": os.environ.get("DB_USER", "lms_app"),
         "PASSWORD": get_secret("DB_PASSWORD", ""),
-        "CONN_MAX_AGE": 0,
+        # Persistent connections (seconds). With 0, every request paid a new TCP + TLS (verify-full) + SCRAM handshake
+        # and a forked Postgres backend (docs/evidence/loadtest/2026-12-06/RESULTS.md). The RLS GUC is session-scoped,
+        # so DatabaseUserContextMiddleware resets it on every request, anonymous ones included (apps/core/db.py).
+        # DB_CONN_MAX_AGE=0 restores one connection per request.
+        "CONN_MAX_AGE": _db_conn_max_age(),
+        "CONN_HEALTH_CHECKS": True,  # a connection dropped by Postgres (restart, timeout) is replaced, not reused
         "OPTIONS": {
             "sslmode": os.environ.get("DB_SSLMODE", "prefer"),
             **({"sslrootcert": os.environ["DB_SSLROOTCERT"]} if os.environ.get("DB_SSLROOTCERT") else {}),

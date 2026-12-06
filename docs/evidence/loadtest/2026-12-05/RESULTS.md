@@ -12,14 +12,14 @@
 
 ## Reading the numbers
 
-* **Run 1 was a harness problem, not a server problem.** All 500 virtual users share one source address. nginx answered 19,132
+* **Run 1 failed because of the test harness.** All 500 virtual users share one source address. nginx answered 19,132
   requests `503` (`limit_conn perip 50`) and 12,947 requests to `GET /auth/me/` `429` (`limit_req` zone `auth`, 600 r/min).
   The overlay now raises both for the load-test project only (`deploy/loadtest/rate-limits.loadtest.conf`,
   `deploy/loadtest/nginx.loadtest.conf` generated from the real file by `sed`); production configuration is untouched.
   `run1-before-harness-fix/failure-analysis.txt` has the status histogram.
-* **Run 2 is the honest result for the shipped configuration on this host: the latency thresholds are not met** (median
+* **Run 2 is the result for the shipped configuration on this host: the latency thresholds are not met** (median
   933 ms against 300 ms, p95 2464 ms against 1000 ms) at roughly 180 requests/s. Zero requests failed and every check passed, so the
-  system degrades by queueing, not by erroring. `docker-stats.txt` shows the backend container pinned at about 260 to 300 % CPU
+  system degrades by queueing and does not return errors. `docker-stats.txt` shows the backend container pinned at about 260 to 300 % CPU
   (three GIL-bound gunicorn workers; Argon2 is not involved because the sessions are pre-minted) and PostgreSQL at about 200 to 250 %.
 * **Run 3** shows what the host can do when the backend gets more workers: median 130.6 ms (passes), p95 1085.4 ms (still just
   above 1000 ms), 112,507 requests, backend 500 to 680 % CPU, PostgreSQL 400 to 490 %. It is a sizing hint, not a result for the shipped

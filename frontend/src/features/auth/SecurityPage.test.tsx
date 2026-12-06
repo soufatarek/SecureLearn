@@ -57,6 +57,21 @@ describe('SecurityPage MFA enrolment re-authentication', () => {
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith('/auth/mfa/totp/confirm/', { code: '123456', password: 'pw-123456789' }),
     )
+    await waitFor(() => {
+      expect(screen.queryByRole('img', { name: 'QR code for authenticator app setup' })).toBeNull()
+      expect(screen.queryByLabelText('Setup key')).toBeNull()
+    })
+  })
+
+  it('renders a client-side QR code and the manual key fallback', async () => {
+    post.mockResolvedValueOnce({ otpauth_uri: 'otpauth://totp/SecureLearn:a?secret=ABCDEFGH', secret: 'ABCDEFGH' })
+    render(<SecurityPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up authenticator app' }))
+    const qr = await screen.findByRole('img', { name: 'QR code for authenticator app setup' })
+    expect(qr.tagName.toLowerCase()).toBe('svg')
+    expect(qr.hasAttribute('style')).toBe(false)
+    expect(screen.getByText(/Can't scan\? Enter this key manually/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Setup key')).toHaveTextContent('ABCD EFGH')
   })
 
   it('does not call the server without a password', async () => {

@@ -98,3 +98,9 @@ Recorded on 2026-12-05 in `docs/evidence/loadtest/2026-12-05/` (`RESULTS.md` exp
 3 workers x 2 threads) on the development host the failure-rate, checks and `page_load_ms` thresholds pass and the **API latency
 thresholds fail** (median 932.8 ms, p95 2463.6 ms; thresholds unchanged). A supplementary run with 8 gunicorn workers gave
 median 130.6 ms and p95 1085.4 ms (run 3). Run 4 (8 workers with the internal TLS transport active, host shared with other work) gave median 659.3 ms and p95 2942.8 ms, 0.018 % failed requests and 99.978 % checks: the failure-rate, checks and `page_load_ms` thresholds pass and both latency thresholds fail, so the eight-worker result of run 3 is not robust on this host. Host specification: `host-spec.txt` there. Lighthouse on `/login`: `lighthouse.json`.
+
+Re-run on 2026-12-06 in `docs/evidence/loadtest/2026-12-06/` (`RESULTS.md`), same script and thresholds, current production
+configuration (8 workers, internal TLS), quiet host: run A with the shipped code passed all five thresholds (median 184.4 ms,
+p95 942.4 ms); runs B and C with persistent database connections (`DB_CONN_MAX_AGE=60`) passed with median 14.2 / 14.3 ms and
+p95 31.5 / 30.4 ms, 0 failed requests. Run 4's failure on 2026-12-05 was mostly host contention plus a new database connection
+(TLS + SCRAM) for every request.
