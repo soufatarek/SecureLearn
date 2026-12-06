@@ -3,21 +3,14 @@
 from __future__ import annotations
 
 from rest_framework import serializers
+from apps.core.serializers import StrictModelSerializer, StrictSerializer
 
 from apps.accounts.models import MfaFactor, UserSession
 
 PASSWORD_MAX = 256  # mirrors MaximumLengthValidator; bounds hashing cost
 
 
-class _Strict(serializers.Serializer):
-    """Rejects unknown keys so typos and mass-assignment attempts are visible."""
-
-    def to_internal_value(self, data):
-        if isinstance(data, dict):
-            unknown = set(data) - set(self.fields)
-            if unknown:
-                raise serializers.ValidationError({key: ["Unknown field."] for key in sorted(unknown)})
-        return super().to_internal_value(data)
+_Strict = StrictSerializer  # rejects unknown and read-only keys (D31)
 
 
 def _password_field(**kwargs):
@@ -32,6 +25,10 @@ class LoginSerializer(_Strict):
 
 class TotpCodeSerializer(_Strict):
     code = serializers.CharField(max_length=12, trim_whitespace=True)
+
+
+class RecoveryCodeSerializer(_Strict):
+    code = serializers.CharField(max_length=64, trim_whitespace=True)
 
 
 class WebAuthnCredentialSerializer(_Strict):
@@ -81,19 +78,19 @@ class ProfileUpdateSerializer(_Strict):
     address = serializers.CharField(max_length=500, required=False, allow_blank=True)
 
 
-class SessionSerializer(serializers.ModelSerializer):
+class SessionSerializer(StrictModelSerializer):
     current = serializers.SerializerMethodField()
 
     class Meta:
         model = UserSession
-        fields = ["id", "ip", "created_at", "expires_at", "current"]
+        fields = ["id", "ip", "ua_family", "created_at", "last_refreshed_at", "expires_at", "current"]
         read_only_fields = fields
 
     def get_current(self, obj) -> bool:
         return str(obj.pk) == self.context.get("current_session_id")
 
 
-class MfaFactorSerializer(serializers.ModelSerializer):
+class MfaFactorSerializer(StrictModelSerializer):
     class Meta:
         model = MfaFactor
         fields = ["id", "type", "created_at"]  # never the secret or credential id

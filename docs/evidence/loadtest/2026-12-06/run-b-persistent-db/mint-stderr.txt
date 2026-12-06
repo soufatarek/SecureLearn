@@ -1,0 +1,10 @@
+ Container securelearn-loadtest-postgres-1 Running 
+ Container securelearn-loadtest-redis-1 Running 
+ Container securelearn-loadtest-postgres-1 Waiting 
+ Container securelearn-loadtest-redis-1 Waiting 
+ Container securelearn-loadtest-redis-1 Healthy 
+ Container securelearn-loadtest-postgres-1 Healthy 
+ Container securelearn-loadtest-migrate-run-fc7a3d0306c7 Creating 
+ Container securelearn-loadtest-migrate-run-fc7a3d0306c7 Created 
+{"ts": "2026-12-06T13:21:59.881502+00:00", "level": "WARNING", "logger": "securelearn.security", "message": "LOCAL-ONLY MODE: Cloudflare Turnstile test configuration is allowed by TURNSTILE_ALLOW_TEST_CONFIG", "request_id": null, "user_id": null, "ip": null, "event": "config.turnstile_test_config"}
+{"ts": "2026-12-06T13:22:01.950330+00:00", "level": "INFO", "logger": "securelearn.security", "message": "audit", "request_id": null, "user_id": null, "ip": null, "event": "loadtest.sessions.mint", "outcome": "SUCCESS", "object_type": "loadtest", "object_id": "500", "actor_role": "SERVICE:loadtest"}

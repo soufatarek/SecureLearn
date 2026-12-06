@@ -6,6 +6,7 @@ Requires=docker.service
 [Service]
 Type=oneshot
 ExecStart=/opt/securelearn/deploy/backup/pg-dump-nightly.sh
+TimeoutStartSec=4h
 NoNewPrivileges=yes
 ProtectHome=yes
 PrivateTmp=yes

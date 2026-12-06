@@ -16,6 +16,7 @@ from apps.accounts.throttles import ClientIPScopedRateThrottle
 from apps.accounts.views import SelfAuthView
 from apps.audit.services import Outcome, record
 from apps.core.exceptions import error_body
+from apps.core.params import enum_param
 from apps.core.pagination import DefaultPagination
 from apps.rbac.permissions import IsActiveUser
 from apps.rbac.services import scope_filter
@@ -104,15 +105,17 @@ class DsrListCreateView(APIView):
 
 
 class DsrManageListView(APIView):
+    paginated = True
+    allowed_query_params = ("status", "type",)
     required_permissions = {"GET": "dsr.view"}
 
     def get(self, request):
         qs = scope_filter(request.user, DataSubjectRequest.objects.select_related("user"), "dsr.view")
-        status = request.query_params.get("status")
-        type_ = request.query_params.get("type")
-        if status in DsrStatus.values:
+        status = enum_param(request, "status", DsrStatus.values)
+        type_ = enum_param(request, "type", DsrType.values)
+        if status:
             qs = qs.filter(status=status)
-        if type_ in DsrType.values:
+        if type_:
             qs = qs.filter(type=type_)
         paginator = DefaultPagination()
         page = paginator.paginate_queryset(qs.order_by("-created_at", "id"), request, view=self)

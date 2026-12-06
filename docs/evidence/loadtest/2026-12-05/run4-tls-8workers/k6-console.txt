@@ -1,0 +1,22 @@
+         /\      Grafana   /‾‾/  
+    /\  /  \     |\  __   /  /   
+   /  \/    \    | |/ /  /   ‾‾\ 
+  /          \   |   (  |  (‾)  |
+ / __________ \  |_|\_\  \_____/ 
+     execution: local
+        script: /scripts/k6/exam-peak.js
+        output: -
+     scenarios: (100.00%) 1 scenario, 500 max VUs, 8m30s max duration (incl. graceful stop):
+              * exam_peak: Up to 500 looping VUs for 8m0s over 3 stages (gracefulRampDown: 30s, gracefulStop: 30s)
+SecureLearn exam-peak load test, 2026-12-05
+http_req_duration{kind:api} (ms): med=659.3 p95=2942.8 max=5675.5
+page_load_ms (ms): med=4.0 p95=12.0 max=89.0
+http_req_failed rate: 0.018%
+checks rate: 99.978%
+requests: 86739
+PASS checks rate>0.99
+PASS page_load_ms med<2000
+FAIL http_req_duration{kind:api} med<300
+FAIL http_req_duration{kind:api} p(95)<1000
+PASS http_req_failed rate<0.01
+time="2026-12-05T20:47:02Z" level=error msg="thresholds on metrics 'http_req_duration{kind:api}' have been crossed"

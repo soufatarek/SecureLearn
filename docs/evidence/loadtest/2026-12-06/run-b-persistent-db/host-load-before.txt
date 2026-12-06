@@ -1,0 +1,33 @@
+== host load before run, 2026-12-06T13:21:52Z
+20
+
+Name             CPU
+----             ---
+Taskmgr  57879.28125
+bun     47453.171875
+chrome  15115.828125
+find    10955.546875
+chrome   9773.296875
+python   8111.640625
+chrome      6118.875
+devtool   5002.109375
+
+
+
+securelearn-loadtest-nginx-1	0.00%	14.79MiB / 31.2GiB
+securelearn-loadtest-backend-1	0.06%	511.5MiB / 31.2GiB
+securelearn-loadtest-worker-1	0.16%	198.5MiB / 31.2GiB
+securelearn-loadtest-postgres-1	0.04%	45.38MiB / 31.2GiB
+securelearn-loadtest-redis-1	0.33%	5.773MiB / 31.2GiB
+securelearn-waf-1	0.00%	79.4MiB / 31.2GiB
+securelearn-nginx-1	0.00%	23.22MiB / 31.2GiB
+securelearn-minio-1	0.03%	88.53MiB / 1GiB
+securelearn-clamav-1	0.00%	944.2MiB / 4GiB
+securelearn-freshclam-1	0.01%	5.191MiB / 512MiB
+securelearn-worker-1	0.14%	219.7MiB / 31.2GiB
+securelearn-backend-1	0.06%	726.7MiB / 31.2GiB
+securelearn-redis-1	0.29%	8.156MiB / 31.2GiB
+securelearn-postgres-1	3.86%	68.53MiB / 31.2GiB
+upbeat_shockley	0.00%	7.449MiB / 31.2GiB
+securelearn-mailpit-1	0.00%	29.66MiB / 31.2GiB
+securelearn-cloudflared-1	0.32%	34.57MiB / 31.2GiB

@@ -47,7 +47,11 @@ vi.mock('./turnstile', () => ({
   fetchSiteKey: () => Promise.resolve('site-key'),
   loadTurnstile: () => loadTurnstileMock(),
 }))
-vi.mock('@/auth/AuthContext', () => ({ useAuth: () => ({ refresh, me: null, status: 'anonymous' }) }))
+const signOutReason = vi.hoisted(() => ({ current: null as 'drift' | null }))
+vi.mock('@/auth/AuthContext', () => ({
+  useAuth: () => ({ refresh, me: null, status: 'anonymous' }),
+  takeSignOutReason: () => signOutReason.current,
+}))
 
 function apiError(status: number, code: string, fields?: Record<string, unknown>) {
   return new ApiError(status, { error: { code, message: 'Invalid email or password.', request_id: 'req-1', fields } } as never)

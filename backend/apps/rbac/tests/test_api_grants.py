@@ -108,6 +108,8 @@ def test_registrar_grants_instructor_with_term_end_default(client_for, world):
 def test_granted_by_is_taken_from_session_not_body(client_for, world):
     user = _new_user()
     body = _payload(user, "INSTRUCTOR", "COURSE", world.offering_cs.pk, granted_by=str(world.sysadmin.pk))
+    assert client_for(world.registrar).post(GRANTS, body).status_code == 400  # D31: rejected, not ignored
+    del body["granted_by"]
     response = client_for(world.registrar).post(GRANTS, body)
     assert response.status_code == 201
     assert response.json()["granted_by_id"] == str(world.registrar.pk)

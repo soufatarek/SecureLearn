@@ -1,8 +1,11 @@
 """Authentication API (/api/v1/auth/). See docs/SPEC.md 8.1.
 
 Access classes (reviewed exceptions to the deny-by-default RBAC rule, R-PERM):
-* PUBLIC (AllowAny): login, MFA login steps, password reset. CSRF is still enforced by
-  StrictSessionAuthentication and every one is throttled (scope "auth").
+* PUBLIC (AllowAny): login, MFA login steps, password reset, refresh. CSRF is still enforced by
+  SessionBoundJWTAuthentication; all but refresh are throttled (scope "auth"), refresh has its own
+  throttle and attempt limiter.
+* Tokens (D32): a successful login issues the access JWT in the body and the rotating refresh token
+  in an HttpOnly cookie; POST refresh/ rotates it. Every API call needs the bearer AND the session.
 * SELF (IsActiveUser): everything else; always acts on request.user, never on a client id
   (session/factor ids are looked up inside the user's own rows, so others' ids yield 404).
 * Enrolment-only session (MFA_REQUIRED_FOR_STAFF, SPEC 8.1): a staff account without a factor
@@ -18,9 +21,14 @@ ATOMIC_REQUESTS would roll the counters back if an exception escaped the view.
 
 from __future__ import annotations
 
+import logging
+
 from django.conf import settings
+from django.contrib.auth import get_user
+from django.contrib.auth import logout as django_logout
 from django.contrib.auth import update_session_auth_hash
 from django.db import transaction
+from django.db.models import Max
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import AuthenticationFailed, NotFound, ValidationError
@@ -29,7 +37,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from webauthn.helpers import base64url_to_bytes, bytes_to_base64url
 
-from apps.accounts.models import MfaFactor, MfaType, User, UserProfile, UserSession, UserStatus
+from apps.accounts.models import MfaFactor, MfaType, RefreshToken, RevokeReason, User, UserProfile, UserSession, UserStatus
 from apps.accounts.serializers import (
     LoginSerializer,
     MfaFactorSerializer,
@@ -38,6 +46,7 @@ from apps.accounts.serializers import (
     PasswordResetRequestSerializer,
     ProfileUpdateSerializer,
     ReauthSerializer,
+    RecoveryCodeSerializer,
     SessionSerializer,
     TotpCodeSerializer,
     TotpConfirmSerializer,
@@ -45,15 +54,34 @@ from apps.accounts.serializers import (
     WebAuthnRegisterSerializer,
     mask_national_id,
 )
+from apps.accounts.services import attempts
 from apps.accounts.services import auth as auth_service
 from apps.accounts.services import mfa as mfa_service
-from apps.accounts.services import enrolment, notifications, passwords
-from apps.accounts.services.sessions import current_session_id, end_session, revoke_user_sessions
-from apps.accounts.throttles import auth_throttle_classes
+from apps.accounts.services import enrolment, notifications, passwords, recovery
+from apps.accounts.services.sessions import (
+    SESSION_ROW_KEY,
+    clear_refresh_cookie,
+    current_session_id,
+    deny_after_commit,
+    end_session,
+    handle_drift,
+    hash_refresh_token,
+    issue_tokens,
+    revoke_sessions,
+    revoke_user_sessions,
+    session_state,
+    set_refresh_cookie,
+    token_payload,
+)
+from apps.accounts.throttles import auth_throttle_classes, refresh_throttle_classes
 from apps.audit.services import Outcome, record
+from apps.core.authentication import CsrfOnlySessionAuthentication, CsrfSessionAuthentication
+from apps.core.net import network_prefix
 from apps.core.exceptions import Conflict, error_body
 from apps.rbac.permissions import IsActiveUser
 from apps.rbac.services import describe_access
+
+limiter_logger = logging.getLogger("securelearn.security")
 
 GENERIC_LOGIN_ERROR = "Invalid email or password."
 
@@ -91,6 +119,67 @@ def _reauth_failure(request, user: User, password: str, action: str, object_type
     auth_service.register_failure(user, user.email)
     record(action, request=request, outcome=Outcome.DENIED, object_type=object_type, object_id=object_id)
     return _error(request, "validation_error", "Invalid input.", fields={field: ["Incorrect password."]})
+
+
+def _ip_prefix(request) -> str | None:
+    """Network the limiter keys the client on (IPv4 as-is, IPv6 to its /64), or None with an error log."""
+    prefix = network_prefix(getattr(request, "client_ip", None))
+    if prefix is None:
+        limiter_logger.error("client IP unavailable: IP-based attempt limiter keys skipped")
+    return prefix
+
+
+def _scoped_keys(request, scope: str, email: str | None, account_limit: int, ip_limit: int) -> list[attempts.AttemptKey]:
+    """Account key + IP/account pair (both with backoff) + IP-only (threshold-only, higher limit).
+    Known and unknown e-mails key identically (D30)."""
+    prefix = _ip_prefix(request)
+    keys = []
+    if email is not None:
+        keys.append(attempts.AttemptKey(scope, "account", email, account_limit))
+        if prefix is not None:
+            keys.append(attempts.AttemptKey(scope, "ip_account", f"{prefix}|{email}", account_limit))
+    if prefix is not None:
+        keys.append(attempts.AttemptKey(scope, "ip", prefix, ip_limit, backoff=False))
+    return keys
+
+
+def _login_keys(request, email: str) -> list[attempts.AttemptKey]:
+    return _scoped_keys(request, "login", email, settings.LOGIN_LOCKOUT_THRESHOLD, settings.LOGIN_IP_FAILURE_THRESHOLD)
+
+
+def _blocked_response(request, wait: int | None) -> Response | None:
+    """429 + Retry-After when the limiter says wait, else None. RETURNED, never raised (ATOMIC_REQUESTS)."""
+    if wait is None:
+        return None
+    record("auth.backoff", request=request, outcome=Outcome.DENIED)
+    response = _error(request, "rate_limited", "Too many attempts. Try again later.", http_status=429)
+    response["Retry-After"] = str(wait)
+    return response
+
+
+def _reserve(request, keys) -> Response | None:
+    """Atomically count this attempt; a refusal is the 429 to return (the count is then undone)."""
+    return _blocked_response(request, attempts.reserve(keys))
+
+
+def _check(request, keys) -> Response | None:
+    """Read-only check for steps that are not themselves guesses."""
+    return _blocked_response(request, attempts.retry_after(keys))
+
+
+def _settle_success(keys) -> None:
+    """Success: clear the account and pair keys; the IP-only key is never cleared (an attacker holding
+    one valid account must not wipe their IP counter), the success just does not count against it."""
+    attempts.reset([k for k in keys if k.kind != "ip"])
+    attempts.release([k for k in keys if k.kind == "ip"])
+
+
+def _login_response(row: UserSession, body: dict) -> Response:
+    """Success body plus the access token; the refresh token goes into its cookie only (D32)."""
+    issued, refresh_raw = issue_tokens(row, generation=0)
+    response = Response({**body, **token_payload(issued)})
+    set_refresh_cookie(response, refresh_raw)
+    return response
 
 
 class _EnrolmentCodeRace(Exception):
@@ -146,8 +235,14 @@ class LoginView(PublicAuthView):
         password = data.validated_data["password"]
         ip = getattr(request, "client_ip", None)
 
+        keys = _login_keys(request, email)
+        blocked = _reserve(request, keys)  # counts this attempt as a failure until it succeeds
+        if blocked is not None:
+            return blocked
+
         if auth_service.captcha_required(email) and not auth_service.check_captcha(
                 data.validated_data.get("turnstile_token"), ip):
+            attempts.release(keys)  # no credential was tried, so this is not a guess
             record("auth.login", request=request, outcome=Outcome.DENIED)
             return _error(request, "captcha_required", "Please complete the CAPTCHA and try again.",
                           fields={"captcha_required": True})
@@ -163,14 +258,18 @@ class LoginView(PublicAuthView):
 
         methods = sorted({f.type.lower() for f in user.mfa_factors.all()})
         if methods:
+            if recovery.remaining(user) > 0:
+                methods.append("recovery")
+            attempts.release(keys)  # password stage passed; the second factor is what is counted next
             auth_service.begin_preauth(request, user)
             record("auth.login.password", request=request, actor=user, object_type="user", object_id=user.pk)
             return Response({"mfa_required": True, "methods": methods})
 
-        auth_service.finish_login(request, user)
+        row = auth_service.finish_login(request, user)
+        _settle_success(keys)
         record("auth.login", request=request, actor=user, object_type="user", object_id=user.pk)
         enrol = bool(settings.MFA_REQUIRED_FOR_STAFF and auth_service.is_staff_user(user))
-        return Response({"mfa_required": False, "mfa_enrolment_required": enrol})
+        return _login_response(row, {"mfa_required": False, "mfa_enrolment_required": enrol})
 
 
 class _MfaLoginView(PublicAuthView):
@@ -182,7 +281,12 @@ class _MfaLoginView(PublicAuthView):
             raise AuthenticationFailed("Sign in again.")
         return user
 
-    def failed(self, request, user: User) -> Response:
+    def begin(self, request, user: User):
+        """(keys, 429 response or None). The attempt is counted before the code is looked at."""
+        keys = _login_keys(request, user.email)
+        return keys, _reserve(request, keys)
+
+    def failed(self, request, user: User, action: str = "auth.mfa") -> Response:
         auth_service.register_failure(user, user.email)
         dropped = auth_service.note_preauth_failure(request)
         if auth_service.is_locked(user):
@@ -190,32 +294,65 @@ class _MfaLoginView(PublicAuthView):
             dropped = True
             record("auth.lockout", request=request, actor=user, object_type="user", object_id=user.pk,
                    outcome=Outcome.DENIED)
-        record("auth.mfa", request=request, actor=user, object_type="user", object_id=user.pk,
+        record(action, request=request, actor=user, object_type="user", object_id=user.pk,
                outcome=Outcome.DENIED)
         return _error(request, "invalid_credentials", "Invalid or expired code.",
                       fields={"restart_login": dropped})
 
-    def succeeded(self, request, user: User) -> Response:
-        auth_service.finish_login(request, user)
+    def succeeded(self, request, user: User, keys, action: str = "auth.mfa") -> Response:
+        row = auth_service.finish_login(request, user)
+        _settle_success(keys)
         enrolment.mark_session_verified(request)  # this session passed a second factor (D26)
-        record("auth.mfa", request=request, actor=user, object_type="user", object_id=user.pk)
+        record(action, request=request, actor=user, object_type="user", object_id=user.pk)
         record("auth.login", request=request, actor=user, object_type="user", object_id=user.pk)
-        return Response({"mfa_required": False})
+        return _login_response(row, {"mfa_required": False})
 
 
 class LoginTotpView(_MfaLoginView):
     def post(self, request):
         user = self.preauth_user(request)
+        keys, blocked = self.begin(request, user)
+        if blocked is not None:
+            return blocked
         data = TotpCodeSerializer(data=request.data)
-        data.is_valid(raise_exception=True)
+        try:
+            data.is_valid(raise_exception=True)
+        except ValidationError:
+            attempts.release(keys)  # a malformed body is not a guess
+            raise
         if mfa_service.verify_user_totp(user, data.validated_data["code"]) is None:
             return self.failed(request, user)
-        return self.succeeded(request, user)
+        return self.succeeded(request, user, keys)
+
+
+class LoginRecoveryView(_MfaLoginView):
+    """Second step with a single-use recovery code (D37). Counts as a second factor (marks the session
+    MFA-verified, D26). A malformed code is a failure like any wrong one."""
+
+    def post(self, request):
+        user = self.preauth_user(request)
+        keys, blocked = self.begin(request, user)
+        if blocked is not None:
+            return blocked
+        data = RecoveryCodeSerializer(data=request.data)
+        try:
+            data.is_valid(raise_exception=True)
+        except ValidationError:
+            attempts.release(keys)  # a malformed body is not a guess
+            raise
+        if not recovery.consume(user, data.validated_data["code"]):  # normalise() -> None is a failure too
+            return self.failed(request, user, "auth.mfa.recovery")
+        response = self.succeeded(request, user, keys, "auth.mfa.recovery")
+        notifications.enqueue_security_email(user.pk, "recovery_code_used")
+        return response
 
 
 class LoginWebAuthnOptionsView(_MfaLoginView):
     def post(self, request):
         user = self.preauth_user(request)
+        blocked = _check(request, _login_keys(request, user.email))  # not a guess: no reservation
+        if blocked is not None:
+            return blocked
         try:
             options, challenge = mfa_service.authentication_options(user)
         except mfa_service.MfaError:
@@ -227,25 +364,154 @@ class LoginWebAuthnOptionsView(_MfaLoginView):
 class LoginWebAuthnVerifyView(_MfaLoginView):
     def post(self, request):
         user = self.preauth_user(request)
+        keys, blocked = self.begin(request, user)
+        if blocked is not None:
+            return blocked
         data = WebAuthnCredentialSerializer(data=request.data)
-        data.is_valid(raise_exception=True)
-        raw = request.session.pop(auth_service.WEBAUTHN_CHALLENGE_KEY, None)  # one attempt per challenge
-        if not raw:
-            raise ValidationError({"non_field_errors": ["Request passkey options first."]})
+        try:
+            data.is_valid(raise_exception=True)
+            raw = request.session.pop(auth_service.WEBAUTHN_CHALLENGE_KEY, None)  # one attempt per challenge
+            if not raw:
+                raise ValidationError({"non_field_errors": ["Request passkey options first."]})
+        except ValidationError:
+            attempts.release(keys)
+            raise
         try:
             mfa_service.verify_authentication(user, data.validated_data["credential"], base64url_to_bytes(raw))
         except (mfa_service.MfaError, ValueError):
             return self.failed(request, user)
-        return self.succeeded(request, user)
+        return self.succeeded(request, user, keys)
+
+
+# --------------------------------------------------------------------------- refresh
+def _refresh_keys(request, sid: str) -> list[attempts.AttemptKey]:
+    """Refresh failures are keyed like login: the session family (account), IP+family pair (both with
+    backoff) and the IP alone (threshold-only, higher limit). Known and forged cookies key alike."""
+    return _scoped_keys(request, "refresh", sid, settings.REFRESH_FAILURE_THRESHOLD,
+                        settings.REFRESH_IP_FAILURE_THRESHOLD)
+
+
+class RefreshView(APIView):
+    """POST /auth/refresh/: rotate the refresh token and mint a new access token (D32).
+
+    PUBLIC (AllowAny) because an expired access token cannot authenticate; the live Django session
+    cookie plus the refresh cookie (bound to the same registry row) are the credentials. CSRF is
+    enforced by the authentication class. Failure paths RETURN responses so the revocations and
+    limiter counts commit (ATOMIC_REQUESTS)."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = [CsrfOnlySessionAuthentication]  # CSRF only: an expired bearer must not block refresh
+    throttle_classes = refresh_throttle_classes()
+    throttle_scope = "refresh"
+
+    @staticmethod
+    def _deny(request, response_code: str, message: str, http_status: int = 401, *, actor=None,
+              object_id="", action: str = "auth.refresh") -> Response:
+        record(action, request=request, actor=actor, object_type="session", object_id=object_id,
+               outcome=Outcome.DENIED)
+        response = _error(request, response_code, message, http_status=http_status)
+        clear_refresh_cookie(response)
+        return response
+
+    @staticmethod
+    def _benign_retry(django_request, row, family, sid, now):
+        """The unused successor of ``row`` when presenting ``row`` again is a benign retry, else None.
+
+        Benign only if ALL hold: it was rotated within REFRESH_REUSE_GRACE_SECONDS, its direct successor
+        exists and was never used (so the client simply lost the response), the Django session is the
+        family's own, the family is active and the device binding is intact."""
+        if (now - row.used_at).total_seconds() > settings.REFRESH_REUSE_GRACE_SECONDS:
+            return None
+        if str(family.pk) != str(sid):
+            return None
+        if family.revoked_at is not None or family.expires_at <= now or family.user.status != UserStatus.ACTIVE:
+            return None
+        successor = (RefreshToken.objects.select_for_update()
+                     .filter(session=family, generation=row.generation + 1, used_at__isnull=True).first())
+        if successor is None or session_state(django_request, family.user) != "VALID":
+            return None
+        return successor
+
+    def post(self, request):
+        django_request = request._request
+        # DRF overwrites request.user with AnonymousUser when its authenticators return nobody, so
+        # read the session user again from the (middleware-validated) Django session.
+        session_user = get_user(django_request)
+        raw = request.COOKIES.get(settings.REFRESH_COOKIE_NAME)
+        sid = django_request.session.get(SESSION_ROW_KEY)
+        if not (session_user and session_user.is_authenticated) or not raw or not sid:
+            # Anonymous SPA boots end here; not counted by the limiter.
+            return _error(request, "no_session", "No active session.", http_status=401)
+        if len(raw) > 128:
+            raw = raw[:128]
+
+        keys = _refresh_keys(request, str(sid))
+        blocked = _reserve(request, keys)  # counted as a failure until the rotation succeeds
+        if blocked is not None:
+            return blocked
+
+        row = (RefreshToken.objects.select_for_update().select_related("session__user")
+               .filter(token_hash=hash_refresh_token(raw)).first())
+        if row is None:
+            return self._deny(request, "refresh_invalid", "Sign in again.", actor=session_user, object_id=sid)
+        family = row.session
+        now = timezone.now()
+        benign_successor = None
+        if row.used_at is not None:
+            benign_successor = self._benign_retry(django_request, row, family, sid, now)
+        if row.used_at is not None and benign_successor is None:
+            # REUSE: a rotated token came back, so the family is compromised
+            revoke_sessions(UserSession.objects.filter(pk=family.pk), RevokeReason.REFRESH_REUSE)
+            django_logout(request)
+            record("auth.refresh.reuse", request=request, actor=family.user, object_type="session",
+                   object_id=family.pk, outcome=Outcome.DENIED)
+            limiter_logger.warning("refresh token reuse: token family revoked", extra={"event": "token.refresh_reuse"})
+            response = _error(request, "refresh_reuse", "Sign in again.", http_status=401)
+            clear_refresh_cookie(response)
+            return response
+        if str(family.pk) != str(sid):  # cookie of one family presented with another's session
+            revoke_sessions(UserSession.objects.filter(pk=family.pk), RevokeReason.REFRESH_BINDING)
+            return self._deny(request, "refresh_invalid", "Sign in again.", actor=session_user, object_id=family.pk)
+        if family.revoked_at is not None or family.expires_at <= now or family.user.status != UserStatus.ACTIVE:
+            return self._deny(request, "refresh_invalid", "Sign in again.", actor=session_user, object_id=family.pk)
+        if session_state(django_request, family.user) == "DRIFT":
+            attempts.release(keys)  # a network change is not a guess
+            handle_drift(django_request, family.user, family.pk)
+            response = _error(request, "session_drift", "Your browser or network changed. Please sign in again.",
+                              http_status=401)
+            clear_refresh_cookie(response)
+            return response
+
+        if benign_successor is not None:
+            # Lost-response retry (D32 grace window): the successor the client never received is retired and
+            # its access token denied; a new generation goes out. The family stays live.
+            benign_successor.used_at = now
+            benign_successor.save(update_fields=["used_at", "updated_at"])
+            deny_after_commit([(benign_successor.access_jti, benign_successor.access_expires_at)])
+            generation = RefreshToken.objects.filter(session=family).aggregate(top=Max("generation"))["top"] + 1
+        else:
+            row.used_at = now
+            row.save(update_fields=["used_at", "updated_at"])
+            generation = row.generation + 1
+        issued, new_raw = issue_tokens(family, generation=generation)
+        family.last_refreshed_at = now
+        family.save(update_fields=["last_refreshed_at", "updated_at"])
+        _settle_success(keys)
+        response = Response(token_payload(issued))
+        set_refresh_cookie(response, new_raw)
+        return response
 
 
 # --------------------------------------------------------------------------- logout / me / profile
 class LogoutView(SelfView):
+    authentication_classes = [CsrfSessionAuthentication]  # works without a (valid) bearer; CSRF still enforced
     mfa_enrolment_allowed = True  # enrolment page needs it (SPEC 8.1)
     def post(self, request):
         record("auth.logout", request=request, object_type="user", object_id=request.user.pk)
-        end_session(request)
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        end_session(request, RevokeReason.LOGOUT)
+        response = Response(status=status.HTTP_204_NO_CONTENT)
+        clear_refresh_cookie(response)
+        return response
 
 
 class MeView(SelfView):
@@ -302,7 +568,7 @@ class PasswordChangeView(SelfAuthView):
             raise ValidationError({"new_password": ["Choose a password different from the current one."]})
         passwords.check_new_password(new, user)
         passwords.set_user_password(user, new)
-        revoke_user_sessions(user, except_session_id=current_session_id(request))
+        revoke_user_sessions(user, except_session_id=current_session_id(request), reason=RevokeReason.PASSWORD)
         update_session_auth_hash(request, user)  # keeps this session valid; rotates its key
         auth_service.sync_registry_key(request)
         notifications.enqueue_security_email(user.pk, "password_changed")
@@ -315,6 +581,11 @@ class PasswordResetRequestView(PublicAuthView):
         data = PasswordResetRequestSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         email = User.objects.normalize_email(data.validated_data["email"])
+        keys = _scoped_keys(request, "reset", email, settings.RESET_REQUESTS_PER_WINDOW,
+                            settings.RESET_IP_REQUESTS_PER_WINDOW)
+        blocked = _reserve(request, keys)  # every request counts, known address or not
+        if blocked is not None:
+            return blocked
         user = User.objects.filter(email=email, status=UserStatus.ACTIVE).first()
         if user is not None:
             notifications.enqueue_reset_email(user.pk)  # task mints the token; nothing secret in the queue
@@ -326,12 +597,22 @@ class PasswordResetConfirmView(PublicAuthView):
     def post(self, request):
         data = PasswordResetConfirmSerializer(data=request.data)
         data.is_valid(raise_exception=True)
+        ip_keys = _scoped_keys(request, "reset_confirm", None, 0, settings.RESET_CONFIRM_FAILURE_THRESHOLD)
+        blocked = _reserve(request, ip_keys)  # token guesses are counted up front
+        if blocked is not None:
+            return blocked
         try:
             user = passwords.consume_reset_token(data.validated_data["token"], data.validated_data["new_password"])
-        except ValidationError:
+        except ValidationError as exc:
+            # Only a bad token is a guess; a weak new password (token is valid, not burnt) is not.
+            if not (isinstance(exc.detail, dict) and "token" in exc.detail):
+                attempts.release(ip_keys)
             record("auth.password_reset.confirm", request=request, outcome=Outcome.DENIED)
             raise
-        revoke_user_sessions(user)
+        attempts.release(ip_keys)
+        # The owner proved control of the mailbox: lift their login backoff (the IP-only key stays).
+        attempts.reset([k for k in _login_keys(request, user.email) if k.kind != "ip"])
+        revoke_user_sessions(user, reason=RevokeReason.PASSWORD)
         auth_service.clear_failures(user)
         notifications.enqueue_security_email(user.pk, "password_changed")
         record("auth.password_reset.confirm", request=request, actor=user, object_type="user", object_id=user.pk)
@@ -359,18 +640,20 @@ class SessionDetailView(SelfView):
             raise NotFound()
         is_current = str(row.pk) == current_session_id(request)
         record("auth.session.revoke", request=request, object_type="session", object_id=row.pk)
+        response = Response(status=status.HTTP_204_NO_CONTENT)
         if is_current:
-            end_session(request)
+            end_session(request, RevokeReason.USER)
+            clear_refresh_cookie(response)
         else:
-            row.revoked_at = timezone.now()
-            row.save(update_fields=["revoked_at", "updated_at"])
-        return Response(status=status.HTTP_204_NO_CONTENT)
+            revoke_sessions(UserSession.objects.filter(pk=row.pk), RevokeReason.USER)
+        return response
 
 
 class SessionRevokeOthersView(SelfView):
     mfa_enrolment_allowed = True  # enrolment page needs it (SPEC 8.1)
     def post(self, request):
-        count = revoke_user_sessions(request.user, except_session_id=current_session_id(request))
+        count = revoke_user_sessions(request.user, except_session_id=current_session_id(request),
+                                     reason=RevokeReason.USER)
         record("auth.session.revoke_others", request=request, object_type="user", object_id=request.user.pk)
         return Response({"revoked": count})
 
@@ -379,7 +662,9 @@ class SessionRevokeOthersView(SelfView):
 def _mfa_changed(request, user: User, action: str, factor_id, *, bound: bool = False) -> None:
     user.mfa_enabled = user.mfa_factors.exists()
     user.save(update_fields=["mfa_enabled", "updated_at"])
-    revoke_user_sessions(user, except_session_id=current_session_id(request))
+    if not user.mfa_enabled:
+        recovery.delete_all(user)  # codes only make sense next to a factor (D37)
+    revoke_user_sessions(user, except_session_id=current_session_id(request), reason=RevokeReason.MFA)
     if bound:  # this session just proved a factor (with the e-mailed code if it was unverified)
         enrolment.mark_session_verified(request)
     auth_service.rotate_current_session(request)
@@ -405,6 +690,32 @@ class EnrolmentCodeRequestView(SelfAuthView):
         notifications.enqueue_enrolment_email(user.pk)  # task mints the code; nothing secret in the queue
         record("mfa.enrolment_code.request", request=request, object_type="user", object_id=user.pk)
         return Response({}, status=status.HTTP_202_ACCEPTED)
+
+
+class RecoveryCodesView(SelfAuthView):
+    """GET: how many codes are left. POST: replace them (password step-up, MFA accounts only); the new
+    codes are returned in this response only and are never stored or logged in clear."""
+
+    def get(self, request):
+        user = request.user
+        generated = recovery.generated_at(user)
+        return Response({"remaining": recovery.remaining(user),
+                         "generated_at": generated.isoformat() if generated else None})
+
+    def post(self, request):
+        user = request.user
+        data = ReauthSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        if not user.mfa_enabled:
+            raise Conflict("Set up a multi-factor method before generating recovery codes.")
+        denied = _reauth_failure(request, user, data.validated_data["password"], "mfa.recovery_codes.generate",
+                                 "user", user.pk)
+        if denied is not None:
+            return denied
+        codes = recovery.generate(user)
+        notifications.enqueue_security_email(user.pk, "recovery_codes_generated")
+        record("mfa.recovery_codes.generate", request=request, object_type="user", object_id=user.pk)
+        return Response({"codes": codes})
 
 
 class TotpSetupView(SelfAuthView):
@@ -511,5 +822,7 @@ class FactorDetailView(SelfAuthView):
         factor_id = factor.pk
         with transaction.atomic():
             factor.delete()
+            if not user.mfa_factors.exists():
+                recovery.delete_all(user)  # codes are only meaningful next to a factor
             _mfa_changed(request, user, "mfa.remove", factor_id)
         return Response(status=status.HTTP_204_NO_CONTENT)

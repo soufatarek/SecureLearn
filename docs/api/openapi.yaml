@@ -1,0 +1,5079 @@
+openapi: 3.0.3
+info:
+  title: SecureLearn LMS API
+  version: 1.0.0
+paths:
+  /api/v1/academics/courses/:
+    get:
+      operationId: academics_courses_list
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCourseList'
+          description: ''
+    post:
+      operationId: academics_courses_create
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      tags:
+      - academics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CourseRequest'
+        required: true
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Course'
+          description: ''
+  /api/v1/academics/courses/{id}/:
+    get:
+      operationId: academics_courses_retrieve
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+        required: true
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Course'
+          description: ''
+    patch:
+      operationId: academics_courses_partial_update
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+        required: true
+      tags:
+      - academics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedCourseRequest'
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Course'
+          description: ''
+  /api/v1/academics/departments/:
+    get:
+      operationId: academics_departments_list
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedDepartmentList'
+          description: ''
+    post:
+      operationId: academics_departments_create
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      tags:
+      - academics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepartmentRequest'
+        required: true
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Department'
+          description: ''
+  /api/v1/academics/departments/{id}/:
+    get:
+      operationId: academics_departments_retrieve
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+        required: true
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Department'
+          description: ''
+    patch:
+      operationId: academics_departments_partial_update
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+        required: true
+      tags:
+      - academics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedDepartmentRequest'
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Department'
+          description: ''
+  /api/v1/academics/enrolments/{id}/:
+    patch:
+      operationId: academics_enrolments_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/academics/faculties/:
+    get:
+      operationId: academics_faculties_list
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedFacultyList'
+          description: ''
+    post:
+      operationId: academics_faculties_create
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      tags:
+      - academics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FacultyRequest'
+        required: true
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Faculty'
+          description: ''
+  /api/v1/academics/faculties/{id}/:
+    get:
+      operationId: academics_faculties_retrieve
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+        required: true
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Faculty'
+          description: ''
+    patch:
+      operationId: academics_faculties_partial_update
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+        required: true
+      tags:
+      - academics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedFacultyRequest'
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Faculty'
+          description: ''
+  /api/v1/academics/my/enrolments/:
+    get:
+      operationId: academics_my_enrolments_list
+      description: Applies rbac.services.scope_filter with the action's required permissions.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMyEnrolmentList'
+          description: ''
+  /api/v1/academics/offerings/:
+    get:
+      operationId: academics_offerings_list
+      description: Applies rbac.services.scope_filter with the action's required permissions.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedOfferingList'
+          description: ''
+    post:
+      operationId: academics_offerings_create
+      description: Applies rbac.services.scope_filter with the action's required permissions.
+      tags:
+      - academics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OfferingRequest'
+        required: true
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Offering'
+          description: ''
+  /api/v1/academics/offerings/{offering_id}/enrolments/:
+    get:
+      operationId: academics_offerings_enrolments_retrieve
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: academics_offerings_enrolments_create
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/academics/offerings/{offering_id}/instructors/:
+    get:
+      operationId: academics_offerings_instructors_retrieve
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: academics_offerings_instructors_create
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/academics/offerings/{offering_id}/instructors/{user_id}/:
+    delete:
+      operationId: academics_offerings_instructors_destroy
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: user_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/academics/offerings/{id}/:
+    get:
+      operationId: academics_offerings_retrieve
+      description: Applies rbac.services.scope_filter with the action's required permissions.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+        required: true
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Offering'
+          description: ''
+    patch:
+      operationId: academics_offerings_partial_update
+      description: Applies rbac.services.scope_filter with the action's required permissions.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+        required: true
+      tags:
+      - academics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedOfferingRequest'
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Offering'
+          description: ''
+  /api/v1/academics/programmes/:
+    get:
+      operationId: academics_programmes_list
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProgrammeList'
+          description: ''
+    post:
+      operationId: academics_programmes_create
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      tags:
+      - academics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProgrammeRequest'
+        required: true
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Programme'
+          description: ''
+  /api/v1/academics/programmes/{id}/:
+    get:
+      operationId: academics_programmes_retrieve
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+        required: true
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Programme'
+          description: ''
+    patch:
+      operationId: academics_programmes_partial_update
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+        required: true
+      tags:
+      - academics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedProgrammeRequest'
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Programme'
+          description: ''
+  /api/v1/academics/public/catalogue/:
+    get:
+      operationId: academics_public_catalogue_list
+      description: 'PUBLIC: OPEN offerings, public fields only. No personal data.'
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPublicCatalogueList'
+          description: ''
+  /api/v1/academics/terms/:
+    get:
+      operationId: academics_terms_list
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedTermList'
+          description: ''
+    post:
+      operationId: academics_terms_create
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      tags:
+      - academics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TermRequest'
+        required: true
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Term'
+          description: ''
+  /api/v1/academics/terms/{id}/:
+    get:
+      operationId: academics_terms_retrieve
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+        required: true
+      tags:
+      - academics
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Term'
+          description: ''
+    patch:
+      operationId: academics_terms_partial_update
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+        required: true
+      tags:
+      - academics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedTermRequest'
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Term'
+          description: ''
+  /api/v1/academics/terms/{id}/make-current/:
+    post:
+      operationId: academics_terms_make_current_create
+      description: 'Reads: any signed-in user. Writes: ``manage_permission`` at the
+        parent''s scope. No DELETE/PUT.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+        required: true
+      tags:
+      - academics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TermRequest'
+        required: true
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Term'
+          description: ''
+  /api/v1/admin/system/:
+    get:
+      operationId: admin_system_retrieve
+      description: Non-secret settings and health. Never returns key material, secrets,
+        hosts or credentials.
+      tags:
+      - admin
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/users/:
+    get:
+      operationId: admin_users_list
+      description: Applies rbac.services.scope_filter with the action's required permissions.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - admin
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedUserList'
+          description: ''
+    post:
+      operationId: admin_users_create
+      description: Applies rbac.services.scope_filter with the action's required permissions.
+      tags:
+      - admin
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+          description: ''
+  /api/v1/admin/users/{id}/:
+    get:
+      operationId: admin_users_retrieve
+      description: Applies rbac.services.scope_filter with the action's required permissions.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: A UUID string identifying this user.
+        required: true
+      tags:
+      - admin
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+          description: ''
+    patch:
+      operationId: admin_users_partial_update
+      description: Applies rbac.services.scope_filter with the action's required permissions.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: A UUID string identifying this user.
+        required: true
+      tags:
+      - admin
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+          description: ''
+  /api/v1/admin/users/{id}/profile/:
+    get:
+      operationId: admin_users_profile_retrieve
+      description: Applies rbac.services.scope_filter with the action's required permissions.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: A UUID string identifying this user.
+        required: true
+      tags:
+      - admin
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+          description: ''
+    patch:
+      operationId: admin_users_profile_partial_update
+      description: Applies rbac.services.scope_filter with the action's required permissions.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: A UUID string identifying this user.
+        required: true
+      tags:
+      - admin
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+          description: ''
+  /api/v1/admin/users/lookup/:
+    get:
+      operationId: admin_users_lookup_retrieve
+      description: Applies rbac.services.scope_filter with the action's required permissions.
+      tags:
+      - admin
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+          description: ''
+  /api/v1/assessment/assignments/{assignment_id}/files/:
+    get:
+      operationId: assessment_assignments_files_retrieve
+      description: 'POST: a student uploads one coursework file (D34). GET: staff
+        list the files of an assignment.'
+      parameters:
+      - in: path
+        name: assignment_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: assessment_assignments_files_create
+      description: 'POST: a student uploads one coursework file (D34). GET: staff
+        list the files of an assignment.'
+      parameters:
+      - in: path
+        name: assignment_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/assessment/assignments/{assignment_id}/files/mine/:
+    get:
+      operationId: assessment_assignments_files_mine_retrieve
+      description: 'GET: the student''s own files for an assignment, newest first.'
+      parameters:
+      - in: path
+        name: assignment_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/assessment/assignments/{assignment_id}/similarity/:
+    post:
+      operationId: assessment_assignments_similarity_create
+      parameters:
+      - in: path
+        name: assignment_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/assessment/assignments/{assignment_id}/submission/:
+    get:
+      operationId: assessment_assignments_submission_retrieve
+      description: GET own submission (404 if none) / PUT create or replace it.
+      parameters:
+      - in: path
+        name: assignment_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    put:
+      operationId: assessment_assignments_submission_update
+      description: GET own submission (404 if none) / PUT create or replace it.
+      parameters:
+      - in: path
+        name: assignment_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/assessment/assignments/{assignment_id}/submissions/:
+    get:
+      operationId: assessment_assignments_submissions_list
+      description: Applies rbac.services.scope_filter with the action's required permissions.
+      parameters:
+      - in: path
+        name: assignment_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedSubmissionList'
+          description: ''
+  /api/v1/assessment/assignments/{id}/:
+    get:
+      operationId: assessment_assignments_retrieve
+      description: |-
+        Detail views: a caller who is an ACTIVE student of the object's offering gets 404 on staff reads
+        and 403 sod_violation on every write, whatever their staff grant's scope (D25). rbac.scope_filter
+        already drops those rows; this turns the write-side 404 into the audited 403.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Assignment'
+          description: ''
+    patch:
+      operationId: assessment_assignments_partial_update
+      description: |-
+        Detail views: a caller who is an ACTIVE student of the object's offering gets 404 on staff reads
+        and 403 sod_violation on every write, whatever their staff grant's scope (D25). rbac.scope_filter
+        already drops those rows; this turns the write-side 404 into the audited 403.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedAssignmentRequest'
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Assignment'
+          description: ''
+    delete:
+      operationId: assessment_assignments_destroy
+      description: |-
+        Detail views: a caller who is an ACTIVE student of the object's offering gets 404 on staff reads
+        and 403 sod_violation on every write, whatever their staff grant's scope (D25). rbac.scope_filter
+        already drops those rows; this turns the write-side 404 into the audited 403.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/assessment/attempts/{id}/mark/:
+    post:
+      operationId: assessment_attempts_mark_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/assessment/grade-requests/:
+    get:
+      operationId: assessment_grade_requests_list
+      description: Applies rbac.services.scope_filter with the action's required permissions.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedGradeRequestList'
+          description: ''
+    post:
+      operationId: assessment_grade_requests_create
+      description: Applies rbac.services.scope_filter with the action's required permissions.
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GradeRequest'
+          description: ''
+  /api/v1/assessment/grade-requests/{id}/decide/:
+    post:
+      operationId: assessment_grade_requests_decide_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/assessment/grades/:
+    get:
+      operationId: assessment_grades_list
+      description: 'Grades in scope across offerings (HoD approval queue: ?status=SUBMITTED).'
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedGradeList'
+          description: ''
+  /api/v1/assessment/grades/{id}/:
+    get:
+      operationId: assessment_grades_retrieve
+      description: |-
+        GET a grade (with its ETag) / PATCH a DRAFT grade's score (reason and If-Match required).
+        HoD holds no grade.enter, so cannot reach PATCH.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GradeEdit'
+          description: ''
+    patch:
+      operationId: assessment_grades_partial_update
+      description: |-
+        GET a grade (with its ETag) / PATCH a DRAFT grade's score (reason and If-Match required).
+        HoD holds no grade.enter, so cannot reach PATCH.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedGradeEditRequest'
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GradeEdit'
+          description: ''
+  /api/v1/assessment/grades/{id}/approve/:
+    post:
+      operationId: assessment_grades_approve_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/assessment/grades/{id}/history/:
+    get:
+      operationId: assessment_grades_history_list
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedGradeHistoryList'
+          description: ''
+  /api/v1/assessment/grades/{id}/publish/:
+    post:
+      operationId: assessment_grades_publish_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/assessment/grades/{id}/return/:
+    post:
+      operationId: assessment_grades_return_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/assessment/grades/{id}/submit/:
+    post:
+      operationId: assessment_grades_submit_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/assessment/my/grades/:
+    get:
+      operationId: assessment_my_grades_list
+      description: 'A student''s own grades: PUBLISHED only, enforced here and never
+        configurable by the client.'
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMyGradeList'
+          description: ''
+  /api/v1/assessment/offerings/{offering_id}/assignments/:
+    get:
+      operationId: assessment_offerings_assignments_list
+      description: |-
+        List endpoints nested under /offerings/{id}/: an out-of-scope offering is a 404; a write refused
+        only because the caller studies in the offering is a 403 sod_violation audited as ``sod_action`` (D25).
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAssignmentList'
+          description: ''
+    post:
+      operationId: assessment_offerings_assignments_create
+      description: |-
+        List endpoints nested under /offerings/{id}/: an out-of-scope offering is a 404; a write refused
+        only because the caller studies in the offering is a 403 sod_violation audited as ``sod_action`` (D25).
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignmentRequest'
+        required: true
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Assignment'
+          description: ''
+  /api/v1/assessment/offerings/{offering_id}/grades/:
+    get:
+      operationId: assessment_offerings_grades_list
+      description: GET scoped gradebook / POST enter a DRAFT grade.
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedGradeList'
+          description: ''
+    post:
+      operationId: assessment_offerings_grades_create
+      description: GET scoped gradebook / POST enter a DRAFT grade.
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GradeRequest'
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Grade'
+          description: ''
+  /api/v1/assessment/offerings/{offering_id}/grades/bulk/{action}/:
+    post:
+      operationId: assessment_offerings_grades_bulk_create
+      description: All-or-nothing bulk submit/approve/publish; every id must be in
+        scope of the offering.
+      parameters:
+      - in: path
+        name: action
+        schema:
+          type: string
+          pattern: ^submit|approve|publish$
+        required: true
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          pattern: ^[0-9a-f-]{36}$
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/assessment/offerings/{offering_id}/quizzes/:
+    get:
+      operationId: assessment_offerings_quizzes_list
+      description: |-
+        List endpoints nested under /offerings/{id}/: an out-of-scope offering is a 404; a write refused
+        only because the caller studies in the offering is a 403 sod_violation audited as ``sod_action`` (D25).
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedQuizList'
+          description: ''
+    post:
+      operationId: assessment_offerings_quizzes_create
+      description: |-
+        List endpoints nested under /offerings/{id}/: an out-of-scope offering is a 404; a write refused
+        only because the caller studies in the offering is a 403 sod_violation audited as ``sod_action`` (D25).
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuizRequest'
+        required: true
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Quiz'
+          description: ''
+  /api/v1/assessment/questions/{id}/:
+    get:
+      operationId: assessment_questions_retrieve
+      description: |-
+        Detail views: a caller who is an ACTIVE student of the object's offering gets 404 on staff reads
+        and 403 sod_violation on every write, whatever their staff grant's scope (D25). rbac.scope_filter
+        already drops those rows; this turns the write-side 404 into the audited 403.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Question'
+          description: ''
+    patch:
+      operationId: assessment_questions_partial_update
+      description: |-
+        Detail views: a caller who is an ACTIVE student of the object's offering gets 404 on staff reads
+        and 403 sod_violation on every write, whatever their staff grant's scope (D25). rbac.scope_filter
+        already drops those rows; this turns the write-side 404 into the audited 403.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedQuestionRequest'
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Question'
+          description: ''
+    delete:
+      operationId: assessment_questions_destroy
+      description: |-
+        Detail views: a caller who is an ACTIVE student of the object's offering gets 404 on staff reads
+        and 403 sod_violation on every write, whatever their staff grant's scope (D25). rbac.scope_filter
+        already drops those rows; this turns the write-side 404 into the audited 403.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/assessment/quizzes/{id}/:
+    get:
+      operationId: assessment_quizzes_retrieve
+      description: |-
+        Detail views: a caller who is an ACTIVE student of the object's offering gets 404 on staff reads
+        and 403 sod_violation on every write, whatever their staff grant's scope (D25). rbac.scope_filter
+        already drops those rows; this turns the write-side 404 into the audited 403.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Quiz'
+          description: ''
+    patch:
+      operationId: assessment_quizzes_partial_update
+      description: |-
+        Detail views: a caller who is an ACTIVE student of the object's offering gets 404 on staff reads
+        and 403 sod_violation on every write, whatever their staff grant's scope (D25). rbac.scope_filter
+        already drops those rows; this turns the write-side 404 into the audited 403.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedQuizRequest'
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Quiz'
+          description: ''
+  /api/v1/assessment/quizzes/{quiz_id}/attempt/:
+    get:
+      operationId: assessment_quizzes_attempt_retrieve
+      description: POST start / GET own attempt / PATCH save answers. One attempt
+        per student per quiz.
+      parameters:
+      - in: path
+        name: quiz_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: assessment_quizzes_attempt_create
+      description: POST start / GET own attempt / PATCH save answers. One attempt
+        per student per quiz.
+      parameters:
+      - in: path
+        name: quiz_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    patch:
+      operationId: assessment_quizzes_attempt_partial_update
+      description: POST start / GET own attempt / PATCH save answers. One attempt
+        per student per quiz.
+      parameters:
+      - in: path
+        name: quiz_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/assessment/quizzes/{quiz_id}/attempt/submit/:
+    get:
+      operationId: assessment_quizzes_attempt_submit_retrieve
+      description: POST start / GET own attempt / PATCH save answers. One attempt
+        per student per quiz.
+      parameters:
+      - in: path
+        name: quiz_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: assessment_quizzes_attempt_submit_create
+      description: POST start / GET own attempt / PATCH save answers. One attempt
+        per student per quiz.
+      parameters:
+      - in: path
+        name: quiz_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    patch:
+      operationId: assessment_quizzes_attempt_submit_partial_update
+      description: POST start / GET own attempt / PATCH save answers. One attempt
+        per student per quiz.
+      parameters:
+      - in: path
+        name: quiz_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/assessment/quizzes/{quiz_id}/attempts/:
+    get:
+      operationId: assessment_quizzes_attempts_list
+      description: Applies rbac.services.scope_filter with the action's required permissions.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: path
+        name: quiz_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedStaffAttemptList'
+          description: ''
+  /api/v1/assessment/quizzes/{quiz_id}/questions/:
+    get:
+      operationId: assessment_quizzes_questions_list
+      description: Staff only. Students never call this; the key is write-only (D12).
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: path
+        name: quiz_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedQuestionList'
+          description: ''
+    post:
+      operationId: assessment_quizzes_questions_create
+      description: Staff only. Students never call this; the key is write-only (D12).
+      parameters:
+      - in: path
+        name: quiz_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuestionRequest'
+        required: true
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Question'
+          description: ''
+  /api/v1/assessment/submission-files/{id}/:
+    get:
+      operationId: assessment_submission_files_retrieve
+      description: |-
+        Coursework files are never replaced, edited or deleted by the app: every other method is a 405
+        (answered before authentication and permission checks, so it reveals nothing).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/assessment/submission-files/{id}/download/:
+    get:
+      operationId: assessment_submission_files_download_retrieve
+      description: Only a CLEAN file is ever served (fail closed), as an attachment,
+        never inline. GET only (no HEAD).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - assessment
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/audit/dashboard/:
+    get:
+      operationId: audit_dashboard_retrieve
+      description: 'CISO dashboard (D38): aggregates only, no personal data. Uses
+        the existing audit.view permission.'
+      tags:
+      - audit
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/audit/logs/:
+    get:
+      operationId: audit_logs_retrieve
+      tags:
+      - audit
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/audit/security-events/:
+    get:
+      operationId: audit_security_events_retrieve
+      tags:
+      - audit
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/audit/verify/:
+    post:
+      operationId: audit_verify_create
+      tags:
+      - audit
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/login/:
+    post:
+      operationId: auth_login_create
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/login/mfa/recovery/:
+    post:
+      operationId: auth_login_mfa_recovery_create
+      description: |-
+        Second step with a single-use recovery code (D37). Counts as a second factor (marks the session
+        MFA-verified, D26). A malformed code is a failure like any wrong one.
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/login/mfa/totp/:
+    post:
+      operationId: auth_login_mfa_totp_create
+      description: Shared helpers for the second step. Requires a live pre-auth state
+        in the session.
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/login/mfa/webauthn/options/:
+    post:
+      operationId: auth_login_mfa_webauthn_options_create
+      description: Shared helpers for the second step. Requires a live pre-auth state
+        in the session.
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/login/mfa/webauthn/verify/:
+    post:
+      operationId: auth_login_mfa_webauthn_verify_create
+      description: Shared helpers for the second step. Requires a live pre-auth state
+        in the session.
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/logout/:
+    post:
+      operationId: auth_logout_create
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/me/:
+    get:
+      operationId: auth_me_retrieve
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/me/profile/:
+    get:
+      operationId: auth_me_profile_retrieve
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    patch:
+      operationId: auth_me_profile_partial_update
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/mfa/enrolment-code/:
+    post:
+      operationId: auth_mfa_enrolment_code_create
+      description: 'D26: e-mail the single-use code a session without MFA needs to
+        bind a factor.'
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/mfa/factors/:
+    get:
+      operationId: auth_mfa_factors_retrieve
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/mfa/factors/{id}/:
+    delete:
+      operationId: auth_mfa_factors_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/auth/mfa/recovery-codes/:
+    get:
+      operationId: auth_mfa_recovery_codes_retrieve
+      description: |-
+        GET: how many codes are left. POST: replace them (password step-up, MFA accounts only); the new
+        codes are returned in this response only and are never stored or logged in clear.
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: auth_mfa_recovery_codes_create
+      description: |-
+        GET: how many codes are left. POST: replace them (password step-up, MFA accounts only); the new
+        codes are returned in this response only and are never stored or logged in clear.
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/mfa/totp/confirm/:
+    post:
+      operationId: auth_mfa_totp_confirm_create
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/mfa/totp/setup/:
+    post:
+      operationId: auth_mfa_totp_setup_create
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/mfa/webauthn/register/options/:
+    post:
+      operationId: auth_mfa_webauthn_register_options_create
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/mfa/webauthn/register/verify/:
+    post:
+      operationId: auth_mfa_webauthn_register_verify_create
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/password/change/:
+    post:
+      operationId: auth_password_change_create
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/password/reset/:
+    post:
+      operationId: auth_password_reset_create
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/password/reset/confirm/:
+    post:
+      operationId: auth_password_reset_confirm_create
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/refresh/:
+    post:
+      operationId: auth_refresh_create
+      description: |-
+        POST /auth/refresh/: rotate the refresh token and mint a new access token (D32).
+
+        PUBLIC (AllowAny) because an expired access token cannot authenticate; the live Django session
+        cookie plus the refresh cookie (bound to the same registry row) are the credentials. CSRF is
+        enforced by the authentication class. Failure paths RETURN responses so the revocations and
+        limiter counts commit (ATOMIC_REQUESTS).
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/sessions/:
+    get:
+      operationId: auth_sessions_retrieve
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/sessions/{id}/:
+    delete:
+      operationId: auth_sessions_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/auth/sessions/revoke-others/:
+    post:
+      operationId: auth_sessions_revoke_others_create
+      tags:
+      - auth
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/csrf/:
+    get:
+      operationId: csrf_retrieve
+      description: Returns the CSRF token for the SPA to keep in memory and send as
+        X-CSRFToken.
+      tags:
+      - csrf
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/delivery/announcements/{id}/:
+    patch:
+      operationId: delivery_announcements_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    delete:
+      operationId: delivery_announcements_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/delivery/announcements/public/:
+    post:
+      operationId: delivery_announcements_public_create
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/delivery/announcements/public/{id}/:
+    patch:
+      operationId: delivery_announcements_public_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    delete:
+      operationId: delivery_announcements_public_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/delivery/forum/{id}/:
+    delete:
+      operationId: delivery_forum_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/delivery/items/{id}/:
+    patch:
+      operationId: delivery_items_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    delete:
+      operationId: delivery_items_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/delivery/messages/:
+    get:
+      operationId: delivery_messages_retrieve
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: delivery_messages_create
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/delivery/messages/contacts/:
+    get:
+      operationId: delivery_messages_contacts_retrieve
+      description: 'SELF: people the caller may message by the shared-offering rule
+        (id and name only).'
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/delivery/modules/{module_id}/items/:
+    get:
+      operationId: delivery_modules_items_retrieve
+      parameters:
+      - in: path
+        name: module_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: delivery_modules_items_create
+      parameters:
+      - in: path
+        name: module_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/delivery/modules/{id}/:
+    patch:
+      operationId: delivery_modules_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    delete:
+      operationId: delivery_modules_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/delivery/offerings/{offering_id}/announcements/:
+    get:
+      operationId: delivery_offerings_announcements_retrieve
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: delivery_offerings_announcements_create
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/delivery/offerings/{offering_id}/attendance/:
+    get:
+      operationId: delivery_offerings_attendance_retrieve
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: delivery_offerings_attendance_create
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/delivery/offerings/{offering_id}/forum/:
+    get:
+      operationId: delivery_offerings_forum_retrieve
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: delivery_offerings_forum_create
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/delivery/offerings/{offering_id}/modules/:
+    get:
+      operationId: delivery_offerings_modules_retrieve
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: delivery_offerings_modules_create
+      parameters:
+      - in: path
+        name: offering_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/delivery/public/announcements/:
+    get:
+      operationId: delivery_public_announcements_retrieve
+      description: 'PUBLIC (reviewed exception): university-wide announcements, no
+        personal data.'
+      tags:
+      - delivery
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/privacy/consents/:
+    get:
+      operationId: privacy_consents_retrieve
+      description: 'SELF: acts on request.user only.'
+      tags:
+      - privacy
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: privacy_consents_create
+      description: 'SELF: acts on request.user only.'
+      tags:
+      - privacy
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/privacy/consents/{purpose}/withdraw/:
+    post:
+      operationId: privacy_consents_withdraw_create
+      parameters:
+      - in: path
+        name: purpose
+        schema:
+          type: string
+          pattern: ^PRIVACY_NOTICE|EMAIL_NOTIFICATIONS|ANALYTICS|RESEARCH$
+        required: true
+      tags:
+      - privacy
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/privacy/dsr/:
+    get:
+      operationId: privacy_dsr_retrieve
+      description: 'SELF: own data-subject requests.'
+      tags:
+      - privacy
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: privacy_dsr_create
+      description: 'SELF: own data-subject requests.'
+      tags:
+      - privacy
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/privacy/dsr/{id}/process/:
+    post:
+      operationId: privacy_dsr_process_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - privacy
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/privacy/dsr/manage/:
+    get:
+      operationId: privacy_dsr_manage_retrieve
+      tags:
+      - privacy
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/privacy/export/:
+    post:
+      operationId: privacy_export_create
+      description: |-
+        SELF: JSON copy of the caller's own data (right of access / portability).
+
+        POST, not GET: the current password is required (step-up) and must never travel in a query string.
+        Failure paths RETURN their response (not raise) so the lockout counters are not rolled back.
+        Staff without MFA are refused by IsActiveUser (no ``mfa_enrolment_allowed``). Throttled per
+        user (scope "export"), not per IP, so users behind one NAT do not share a bucket.
+      tags:
+      - privacy
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/privacy/notice/:
+    get:
+      operationId: privacy_notice_retrieve
+      description: 'PUBLIC: the privacy notice needs no account.'
+      tags:
+      - privacy
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/rbac/access-review/:
+    get:
+      operationId: rbac_access_review_retrieve
+      tags:
+      - rbac
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/rbac/access-review/{id}/confirm/:
+    post:
+      operationId: rbac_access_review_confirm_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - rbac
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/rbac/access-review/{id}/revoke/:
+    post:
+      operationId: rbac_access_review_revoke_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - rbac
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/rbac/grants/:
+    get:
+      operationId: rbac_grants_retrieve
+      tags:
+      - rbac
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: rbac_grants_create
+      tags:
+      - rbac
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/rbac/grants/{id}/revoke/:
+    post:
+      operationId: rbac_grants_revoke_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - rbac
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/rbac/roles/:
+    get:
+      operationId: rbac_roles_retrieve
+      tags:
+      - rbac
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/records/certificates/{user_id}/:
+    get:
+      operationId: records_certificates_retrieve
+      parameters:
+      - in: path
+        name: user_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - records
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/records/my/certificates/:
+    get:
+      operationId: records_my_certificates_retrieve
+      tags:
+      - records
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/records/my/progress/:
+    get:
+      operationId: records_my_progress_retrieve
+      description: 'Student dashboard: own progress per course.'
+      tags:
+      - records
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/records/my/transcript/:
+    get:
+      operationId: records_my_transcript_retrieve
+      tags:
+      - records
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/records/my/transcript/csv/:
+    get:
+      operationId: records_my_transcript_csv_retrieve
+      tags:
+      - records
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/records/my/transcript/pdf/:
+    get:
+      operationId: records_my_transcript_pdf_retrieve
+      description: Issues and signs a new transcript (D36) and returns it as a PDF
+        with a verification QR code.
+      tags:
+      - records
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/records/reports/export/:
+    post:
+      operationId: records_reports_export_create
+      tags:
+      - records
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/records/reports/progress/:
+    get:
+      operationId: records_reports_progress_retrieve
+      tags:
+      - records
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/records/transcripts/{user_id}/:
+    get:
+      operationId: records_transcripts_retrieve
+      parameters:
+      - in: path
+        name: user_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - records
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/records/transcripts/public-keys/:
+    get:
+      operationId: records_transcripts_public_keys_retrieve
+      description: 'PUBLIC: the transcript verification keys (current and retired)
+        as a JWK set (never the JWT key).'
+      tags:
+      - records
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/records/transcripts/verify/:
+    post:
+      operationId: records_transcripts_verify_create
+      description: |-
+        PUBLIC (AllowAny, reviewed exception, R-PERM): anyone holding a transcript PDF can check it. CSRF is
+        still enforced by the default authentication class. The id is an unguessable UUIDv4 and the caller must
+        also know the SHA-256, so a valid answer discloses only the name, date and credits the PDF already shows.
+        Always 200: an unknown id, a wrong hash, a revoked or a tampered record all answer ``{"valid": false}``.
+        A valid record answers ``valid: true`` plus the signed content: issuer, issue date, student id and name,
+        pass mark, the signed ``rows`` (term, course, score ...), ``credits_passed`` and the signing ``kid``.
+      tags:
+      - records
+      security:
+      - bearerAuth: []
+        sessionCookie: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/health/:
+    get:
+      operationId: health_retrieve
+      tags:
+      - health
+      summary: Liveness probe
+      description: Unauthenticated; returns a constant body and no internal state.
+      security: []
+      responses:
+        '200':
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+components:
+  schemas:
+    AssessmentTypeEnum:
+      enum:
+      - ASSIGNMENT
+      - QUIZ
+      - FINAL
+      type: string
+      description: |-
+        * `ASSIGNMENT` - Assignment
+        * `QUIZ` - Quiz
+        * `FINAL` - Final
+    Assignment:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        offering:
+          type: string
+          format: uuid
+          readOnly: true
+        title:
+          type: string
+          maxLength: 300
+        instructions:
+          type: string
+          maxLength: 20000
+        due_at:
+          type: string
+          format: date-time
+        max_score:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+        rubric:
+          type: array
+          items:
+            $ref: '#/components/schemas/RubricCriterion'
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - due_at
+      - id
+      - instructions
+      - max_score
+      - offering
+      - title
+      - updated_at
+    AssignmentRequest:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+        instructions:
+          type: string
+          minLength: 1
+          maxLength: 20000
+        due_at:
+          type: string
+          format: date-time
+        max_score:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+        rubric:
+          type: array
+          items:
+            $ref: '#/components/schemas/RubricCriterionRequest'
+          nullable: true
+      required:
+      - due_at
+      - instructions
+      - max_score
+      - title
+    Course:
+      type: object
+      description: Reject attempts to change create-only fields on update.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        department:
+          type: string
+          format: uuid
+        department_name:
+          type: string
+          readOnly: true
+        code:
+          type: string
+          maxLength: 32
+        title:
+          type: string
+        credits:
+          type: integer
+          maximum: 100000
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - code
+      - created_at
+      - credits
+      - department
+      - department_name
+      - id
+      - title
+      - updated_at
+    CourseRequest:
+      type: object
+      description: Reject attempts to change create-only fields on update.
+      properties:
+        department:
+          type: string
+          format: uuid
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+        title:
+          type: string
+          minLength: 1
+        credits:
+          type: integer
+          maximum: 100000
+          minimum: 1
+      required:
+      - code
+      - credits
+      - department
+      - title
+    Department:
+      type: object
+      description: Reject attempts to change create-only fields on update.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        faculty:
+          type: string
+          format: uuid
+        faculty_name:
+          type: string
+          readOnly: true
+        name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - faculty
+      - faculty_name
+      - id
+      - name
+      - updated_at
+    DepartmentRequest:
+      type: object
+      description: Reject attempts to change create-only fields on update.
+      properties:
+        faculty:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+      required:
+      - faculty
+      - name
+    Faculty:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - id
+      - name
+      - updated_at
+    FacultyRequest:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        name:
+          type: string
+          minLength: 1
+      required:
+      - name
+    Grade:
+      type: object
+      description: Staff/HoD view of a grade. Scores are changed only by workflow
+        endpoints.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        enrolment:
+          type: string
+          format: uuid
+          readOnly: true
+        student_id:
+          type: string
+          format: uuid
+          readOnly: true
+        student_name:
+          type: string
+          readOnly: true
+        offering_id:
+          type: string
+          format: uuid
+          readOnly: true
+        course_code:
+          type: string
+          readOnly: true
+        assessment_type:
+          allOf:
+          - $ref: '#/components/schemas/AssessmentTypeEnum'
+          readOnly: true
+        assessment_id:
+          type: string
+          format: uuid
+          readOnly: true
+        assessment_title:
+          type: string
+          readOnly: true
+        score:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          readOnly: true
+        rubric_scores:
+          readOnly: true
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/Status60cEnum'
+          readOnly: true
+        graded_by:
+          type: string
+          format: uuid
+          readOnly: true
+        approved_by:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        version:
+          type: integer
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - approved_by
+      - assessment_id
+      - assessment_title
+      - assessment_type
+      - course_code
+      - enrolment
+      - graded_by
+      - id
+      - offering_id
+      - rubric_scores
+      - score
+      - status
+      - student_id
+      - student_name
+      - updated_at
+      - version
+    GradeEdit:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        score:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+        rubric_scores:
+          type: array
+          items:
+            type: string
+            format: decimal
+            pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          maxItems: 20
+        reason:
+          type: string
+          maxLength: 2000
+      required:
+      - reason
+    GradeHistory:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        old_score:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          readOnly: true
+          nullable: true
+        new_score:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          readOnly: true
+        changed_by:
+          type: string
+          format: uuid
+          readOnly: true
+        changed_by_name:
+          type: string
+          readOnly: true
+        reason:
+          type: string
+          readOnly: true
+        changed_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - changed_at
+      - changed_by
+      - changed_by_name
+      - id
+      - new_score
+      - old_score
+      - reason
+    GradeRequest:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        grade_id:
+          type: string
+          format: uuid
+          readOnly: true
+        kind:
+          allOf:
+          - $ref: '#/components/schemas/KindEnum'
+          readOnly: true
+        student_name:
+          type: string
+          readOnly: true
+        course_code:
+          type: string
+          readOnly: true
+        assessment_type:
+          type: string
+          readOnly: true
+        current_score:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          readOnly: true
+        requested_by:
+          type: string
+          format: uuid
+          readOnly: true
+        requested_by_name:
+          type: string
+          readOnly: true
+        reason:
+          type: string
+          readOnly: true
+        proposed_score:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          readOnly: true
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/GradeStatusEnum'
+          readOnly: true
+        decided_by:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        decided_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        decision_note:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - assessment_type
+      - course_code
+      - created_at
+      - current_score
+      - decided_at
+      - decided_by
+      - decision_note
+      - grade_id
+      - id
+      - kind
+      - proposed_score
+      - reason
+      - requested_by
+      - requested_by_name
+      - status
+      - student_name
+    GradeStatusEnum:
+      enum:
+      - OPEN
+      - APPROVED
+      - REJECTED
+      type: string
+      description: |-
+        * `OPEN` - Open
+        * `APPROVED` - Approved
+        * `REJECTED` - Rejected
+    KindEnum:
+      enum:
+      - APPEAL
+      - CORRECTION
+      type: string
+      description: |-
+        * `APPEAL` - Appeal
+        * `CORRECTION` - Correction
+    LevelEnum:
+      enum:
+      - UNDERGRADUATE
+      - POSTGRADUATE
+      type: string
+      description: |-
+        * `UNDERGRADUATE` - Undergraduate
+        * `POSTGRADUATE` - Postgraduate
+    MyEnrolment:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        offering_id:
+          type: string
+          format: uuid
+          readOnly: true
+        course_code:
+          type: string
+          readOnly: true
+        course_title:
+          type: string
+          readOnly: true
+        credits:
+          type: integer
+          readOnly: true
+        term_name:
+          type: string
+          readOnly: true
+        section:
+          type: string
+          readOnly: true
+        offering_status:
+          type: string
+          readOnly: true
+        role_in_course:
+          allOf:
+          - $ref: '#/components/schemas/RoleInCourseEnum'
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/MyEnrolmentStatusEnum'
+          readOnly: true
+        enrolled_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - course_code
+      - course_title
+      - credits
+      - enrolled_at
+      - id
+      - offering_id
+      - offering_status
+      - role_in_course
+      - section
+      - status
+      - term_name
+    MyEnrolmentStatusEnum:
+      enum:
+      - ACTIVE
+      - WITHDRAWN
+      - COMPLETED
+      type: string
+      description: |-
+        * `ACTIVE` - Active
+        * `WITHDRAWN` - Withdrawn
+        * `COMPLETED` - Completed
+    MyGrade:
+      type: object
+      description: A student's own PUBLISHED grade (no grader/approver identities).
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        offering_id:
+          type: string
+          format: uuid
+          readOnly: true
+        course_code:
+          type: string
+          readOnly: true
+        course_title:
+          type: string
+          readOnly: true
+        assessment_type:
+          allOf:
+          - $ref: '#/components/schemas/AssessmentTypeEnum'
+          readOnly: true
+        assessment_id:
+          type: string
+          format: uuid
+          readOnly: true
+        assessment_title:
+          type: string
+          readOnly: true
+        score:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          readOnly: true
+        rubric_scores:
+          readOnly: true
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/Status60cEnum'
+          readOnly: true
+        version:
+          type: integer
+          readOnly: true
+        published_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - assessment_id
+      - assessment_title
+      - assessment_type
+      - course_code
+      - course_title
+      - id
+      - offering_id
+      - published_at
+      - rubric_scores
+      - score
+      - status
+      - version
+    Offering:
+      type: object
+      description: Reject attempts to change create-only fields on update.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        course:
+          type: string
+          format: uuid
+        course_code:
+          type: string
+          readOnly: true
+        course_title:
+          type: string
+          readOnly: true
+        course_credits:
+          type: integer
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_name:
+          type: string
+          readOnly: true
+        term:
+          type: string
+          format: uuid
+        term_name:
+          type: string
+          readOnly: true
+        section:
+          type: string
+          maxLength: 16
+        status:
+          $ref: '#/components/schemas/OfferingStatusEnum'
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - course
+      - course_code
+      - course_credits
+      - course_title
+      - created_at
+      - department_id
+      - department_name
+      - id
+      - section
+      - term
+      - term_name
+      - updated_at
+    OfferingRequest:
+      type: object
+      description: Reject attempts to change create-only fields on update.
+      properties:
+        course:
+          type: string
+          format: uuid
+        term:
+          type: string
+          format: uuid
+        section:
+          type: string
+          minLength: 1
+          maxLength: 16
+        status:
+          $ref: '#/components/schemas/OfferingStatusEnum'
+      required:
+      - course
+      - section
+      - term
+    OfferingStatusEnum:
+      enum:
+      - DRAFT
+      - OPEN
+      - CLOSED
+      - ARCHIVED
+      type: string
+      description: |-
+        * `DRAFT` - Draft
+        * `OPEN` - Open
+        * `CLOSED` - Closed
+        * `ARCHIVED` - Archived
+    PaginatedAssignmentList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Assignment'
+    PaginatedCourseList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Course'
+    PaginatedDepartmentList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Department'
+    PaginatedFacultyList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Faculty'
+    PaginatedGradeHistoryList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/GradeHistory'
+    PaginatedGradeList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Grade'
+    PaginatedGradeRequestList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/GradeRequest'
+    PaginatedMyEnrolmentList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyEnrolment'
+    PaginatedMyGradeList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyGrade'
+    PaginatedOfferingList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Offering'
+    PaginatedProgrammeList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Programme'
+    PaginatedPublicCatalogueList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicCatalogue'
+    PaginatedQuestionList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Question'
+    PaginatedQuizList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Quiz'
+    PaginatedStaffAttemptList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/StaffAttempt'
+    PaginatedSubmissionList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Submission'
+    PaginatedTermList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Term'
+    PaginatedUserList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
+    PatchedAssignmentRequest:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+        instructions:
+          type: string
+          minLength: 1
+          maxLength: 20000
+        due_at:
+          type: string
+          format: date-time
+        max_score:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+        rubric:
+          type: array
+          items:
+            $ref: '#/components/schemas/RubricCriterionRequest'
+          nullable: true
+    PatchedCourseRequest:
+      type: object
+      description: Reject attempts to change create-only fields on update.
+      properties:
+        department:
+          type: string
+          format: uuid
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+        title:
+          type: string
+          minLength: 1
+        credits:
+          type: integer
+          maximum: 100000
+          minimum: 1
+    PatchedDepartmentRequest:
+      type: object
+      description: Reject attempts to change create-only fields on update.
+      properties:
+        faculty:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+    PatchedFacultyRequest:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        name:
+          type: string
+          minLength: 1
+    PatchedGradeEditRequest:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        score:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+        rubric_scores:
+          type: array
+          items:
+            type: string
+            format: decimal
+            pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          maxItems: 20
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 2000
+    PatchedOfferingRequest:
+      type: object
+      description: Reject attempts to change create-only fields on update.
+      properties:
+        course:
+          type: string
+          format: uuid
+        term:
+          type: string
+          format: uuid
+        section:
+          type: string
+          minLength: 1
+          maxLength: 16
+        status:
+          $ref: '#/components/schemas/OfferingStatusEnum'
+    PatchedProgrammeRequest:
+      type: object
+      description: Reject attempts to change create-only fields on update.
+      properties:
+        department:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+        level:
+          $ref: '#/components/schemas/LevelEnum'
+        credits:
+          type: integer
+          maximum: 100000
+          minimum: 1
+    PatchedQuestionRequest:
+      type: object
+      description: Staff view of a question. The key can be written, never read (D12).
+      properties:
+        type:
+          $ref: '#/components/schemas/TypeEnum'
+        body:
+          type: string
+          minLength: 1
+          maxLength: 5000
+        options:
+          nullable: true
+        answer_key:
+          writeOnly: true
+          nullable: true
+    PatchedQuizRequest:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+        time_limit:
+          type: integer
+          maximum: 600
+          minimum: 1
+    PatchedTermRequest:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        name:
+          type: string
+          minLength: 1
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+    Programme:
+      type: object
+      description: Reject attempts to change create-only fields on update.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        department:
+          type: string
+          format: uuid
+        department_name:
+          type: string
+          readOnly: true
+        name:
+          type: string
+        level:
+          $ref: '#/components/schemas/LevelEnum'
+        credits:
+          type: integer
+          maximum: 100000
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - credits
+      - department
+      - department_name
+      - id
+      - level
+      - name
+      - updated_at
+    ProgrammeRequest:
+      type: object
+      description: Reject attempts to change create-only fields on update.
+      properties:
+        department:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+        level:
+          $ref: '#/components/schemas/LevelEnum'
+        credits:
+          type: integer
+          maximum: 100000
+          minimum: 1
+      required:
+      - credits
+      - department
+      - level
+      - name
+    PublicCatalogue:
+      type: object
+      description: 'Public fields only: no personal data, no internal grant/enrolment
+        information.'
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        course_code:
+          type: string
+          readOnly: true
+        course_title:
+          type: string
+          readOnly: true
+        credits:
+          type: integer
+          readOnly: true
+        department:
+          type: string
+          readOnly: true
+        term:
+          type: string
+          readOnly: true
+        section:
+          type: string
+          readOnly: true
+      required:
+      - course_code
+      - course_title
+      - credits
+      - department
+      - id
+      - section
+      - term
+    Question:
+      type: object
+      description: Staff view of a question. The key can be written, never read (D12).
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        quiz:
+          type: string
+          format: uuid
+          readOnly: true
+        type:
+          $ref: '#/components/schemas/TypeEnum'
+        body:
+          type: string
+          maxLength: 5000
+        options:
+          nullable: true
+        has_answer_key:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - body
+      - created_at
+      - has_answer_key
+      - id
+      - quiz
+      - type
+    QuestionRequest:
+      type: object
+      description: Staff view of a question. The key can be written, never read (D12).
+      properties:
+        type:
+          $ref: '#/components/schemas/TypeEnum'
+        body:
+          type: string
+          minLength: 1
+          maxLength: 5000
+        options:
+          nullable: true
+        answer_key:
+          writeOnly: true
+          nullable: true
+      required:
+      - body
+      - type
+    Quiz:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        offering:
+          type: string
+          format: uuid
+          readOnly: true
+        title:
+          type: string
+          maxLength: 300
+        time_limit:
+          type: integer
+          maximum: 600
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - id
+      - offering
+      - time_limit
+      - title
+      - updated_at
+    QuizRequest:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+        time_limit:
+          type: integer
+          maximum: 600
+          minimum: 1
+      required:
+      - time_limit
+      - title
+    RoleInCourseEnum:
+      enum:
+      - STUDENT
+      - INSTRUCTOR
+      type: string
+      description: |-
+        * `STUDENT` - Student
+        * `INSTRUCTOR` - Instructor
+    RubricCriterion:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        criterion:
+          type: string
+          maxLength: 200
+        max_points:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+      required:
+      - criterion
+      - max_points
+    RubricCriterionRequest:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        criterion:
+          type: string
+          minLength: 1
+          maxLength: 200
+        max_points:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+      required:
+      - criterion
+      - max_points
+    StaffAttempt:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        quiz:
+          type: string
+          format: uuid
+          readOnly: true
+        student:
+          type: string
+          format: uuid
+          readOnly: true
+        student_name:
+          type: string
+          readOnly: true
+        started_at:
+          type: string
+          format: date-time
+          readOnly: true
+        submitted_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        score:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          readOnly: true
+          nullable: true
+        answers:
+          type: string
+          readOnly: true
+        marks:
+          type: string
+          readOnly: true
+      required:
+      - answers
+      - id
+      - marks
+      - quiz
+      - score
+      - started_at
+      - student
+      - student_name
+      - submitted_at
+    Status60cEnum:
+      enum:
+      - DRAFT
+      - SUBMITTED
+      - APPROVED
+      - PUBLISHED
+      type: string
+      description: |-
+        * `DRAFT` - Draft
+        * `SUBMITTED` - Submitted
+        * `APPROVED` - Approved
+        * `PUBLISHED` - Published
+    Submission:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        assignment:
+          type: string
+          format: uuid
+          readOnly: true
+        student:
+          type: string
+          format: uuid
+          readOnly: true
+        student_name:
+          type: string
+          readOnly: true
+        answer_html_sanitised:
+          type: string
+          readOnly: true
+        submitted_at:
+          type: string
+          format: date-time
+          readOnly: true
+        is_late:
+          type: boolean
+          readOnly: true
+        similarity_score:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          readOnly: true
+          nullable: true
+      required:
+      - answer_html_sanitised
+      - assignment
+      - id
+      - is_late
+      - similarity_score
+      - student
+      - student_name
+      - submitted_at
+    Term:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+        is_current:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - end_date
+      - id
+      - is_current
+      - name
+      - start_date
+      - updated_at
+    TermRequest:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        name:
+          type: string
+          minLength: 1
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+      required:
+      - end_date
+      - name
+      - start_date
+    TypeEnum:
+      enum:
+      - MCQ
+      - TRUE_FALSE
+      - SHORT
+      - ESSAY
+      type: string
+      description: |-
+        * `MCQ` - Mcq
+        * `TRUE_FALSE` - True False
+        * `SHORT` - Short
+        * `ESSAY` - Essay
+    User:
+      type: object
+      description: |-
+        Reject any input key that is not a writable field of this serializer (M05-02).
+
+        Errors name only the offending key, never its value.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        email:
+          type: string
+          format: email
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/UserStatusEnum'
+          readOnly: true
+        mfa_enabled:
+          type: boolean
+          readOnly: true
+        last_login_at:
+          type: string
+          format: date-time
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - email
+      - full_name
+      - id
+      - last_login_at
+      - mfa_enabled
+      - status
+    UserStatusEnum:
+      enum:
+      - ACTIVE
+      - LOCKED
+      - SUSPENDED
+      - DELETED
+      type: string
+      description: |-
+        * `ACTIVE` - Active
+        * `LOCKED` - Locked
+        * `SUSPENDED` - Suspended
+        * `DELETED` - Deleted
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    csrfToken:
+      type: apiKey
+      in: header
+      name: X-CSRFToken
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-sl_session

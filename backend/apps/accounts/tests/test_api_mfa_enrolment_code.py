@@ -22,6 +22,7 @@ from .test_api_helpers import (  # noqa: F401
     API,
     PASSWORD,
     add_totp,
+    adopt_token,
     clear_state,
     emailed_enrolment_code,
     login,
@@ -255,7 +256,7 @@ def test_students_need_a_code_too(world, client_for):
 def _mfa_login(user, secret) -> APIClient:
     client = APIClient()
     assert login(client, email=user.email).json()["mfa_required"] is True
-    assert client.post(API + "login/mfa/totp/", {"code": totp_code(secret)}, format="json").status_code == 200
+    assert adopt_token(client, client.post(API + "login/mfa/totp/", {"code": totp_code(secret)}, format="json")).status_code == 200
     return client
 
 
@@ -327,7 +328,7 @@ def test_request_queued_behind_the_owners_enrolment_cannot_bind_without_code(sta
         if not fired:
             fired.append(1)
             add_totp(staff)
-            revoke_user_sessions(staff)
+            revoke_user_sessions(staff, reason="ADMIN")
         return real(user)
 
     monkeypatch.setattr(views.auth_service, "lock_and_refresh_lockout", owner_commits_first)
@@ -362,7 +363,7 @@ def test_revoked_session_cannot_use_step_up(staff):
 
     client = _password_login(staff)
     secret = _start_totp(client)
-    revoke_user_sessions(staff)
+    revoke_user_sessions(staff, reason="ADMIN")
     res = client.post(CONFIRM_URL, {"code": totp_code(secret), "password": PASSWORD}, format="json")
     assert res.status_code == 401
 

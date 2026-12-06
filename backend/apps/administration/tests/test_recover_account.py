@@ -18,7 +18,7 @@ def run(email, **flags):
 
 def _session(user):
     return UserSession.objects.create(
-        user=user, refresh_token_hash="h" * 64, expires_at=timezone.now() + timezone.timedelta(hours=1))
+        user=user, session_key_hash="h" * 64, expires_at=timezone.now() + timezone.timedelta(hours=1))
 
 
 def test_reset_mfa_deletes_factors_clears_flag_revokes_sessions_and_audits(world, caplog):
@@ -125,3 +125,15 @@ def test_refusals_are_audited_and_alerted(world, caplog):
     rows = AuditLog.objects.filter(action="account.recover", outcome=Outcome.DENIED, actor_role="SYSTEM")
     assert rows.count() == 2
     assert sum(getattr(r, "event", "") == "breakglass.denied" for r in caplog.records) == 2
+
+
+def test_reset_mfa_also_deletes_recovery_codes(world):
+    from apps.accounts.models import MfaRecoveryCode
+    from apps.accounts.services import recovery
+
+    user = world.registrar
+    add_totp(user)
+    recovery.generate(user)
+    assert MfaRecoveryCode.objects.filter(user=user).count() == 10
+    run(user.email, reset_mfa=True)
+    assert not MfaRecoveryCode.objects.filter(user=user).exists()

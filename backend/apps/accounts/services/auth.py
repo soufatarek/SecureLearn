@@ -238,10 +238,10 @@ def finish_login(request, user: User) -> UserSession:
 
 
 def sync_registry_key(request) -> None:
-    """Keep sessions.refresh_token_hash equal to the hash of the (rotated) session key."""
+    """Keep sessions.session_key_hash equal to the hash of the (rotated) session key."""
     sid = current_session_id(request)
     if sid and request.session.session_key:
-        UserSession.objects.filter(id=sid).update(refresh_token_hash=hash_session_key(request.session.session_key))
+        UserSession.objects.filter(id=sid).update(session_key_hash=hash_session_key(request.session.session_key))
 
 
 def rotate_current_session(request) -> None:

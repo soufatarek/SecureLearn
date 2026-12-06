@@ -2,23 +2,31 @@
 
 from __future__ import annotations
 
+import hmac
+import json
 import logging
 
 from django.conf import settings
+from django.core.cache import cache
 from django.http import HttpResponse
+from django.utils import timezone
 from rest_framework.exceptions import NotFound
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.academics.models import CourseOffering
 from apps.accounts.models import User
 from apps.assessment.models import Grade, GradeStatus
-from apps.audit.services import record
+from apps.accounts.throttles import verify_throttle_classes
+from apps.audit.services import Outcome, record
+from apps.core.net import network_prefix
 from apps.core.pagination import DefaultPagination
 from apps.rbac.services import UNIVERSITY, has_permission, scope_filter
 
-from . import services
-from .serializers import ExportRequestSerializer
+from . import pdf, services, signing
+from .models import IssuedTranscript
+from .serializers import ExportRequestSerializer, VerifyTranscriptSerializer
 
 security_logger = logging.getLogger("securelearn.security")
 
@@ -42,6 +50,96 @@ class MyTranscriptView(APIView):
         enrolments = scope_filter(request.user, services.student_enrolments(request.user.pk),
                                   "transcript.view_own")
         return Response(services.build_transcript(request.user, enrolments))
+
+
+def _own_transcript(request) -> dict:
+    """The requesting student's transcript (strictly their own: there is no user_id parameter)."""
+    enrolments = scope_filter(request.user, services.student_enrolments(request.user.pk), "transcript.view_own")
+    return services.build_transcript(request.user, enrolments)
+
+
+def _stamp() -> str:
+    return timezone.now().strftime("%Y%m%d")
+
+
+class MyTranscriptCsvView(APIView):
+    required_permissions = {"GET": "transcript.view_own"}
+    throttle_scope = "export"
+
+    def get(self, request):
+        transcript = _own_transcript(request)
+        header = ["term", "course_code", "course_title", "credits", "score", "passed"]
+        rows = ([r["term"], r["course_code"], r["course_title"], r["credits"], r["score"], r["passed"]]
+                for r in transcript["rows"])
+        content, _ = services.to_csv(header, rows)  # cells that look like formulas are neutralised
+        record("transcript.export", request=request, object_type="transcript.csv", object_id=request.user.pk)
+        response = HttpResponse(content, content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = f'attachment; filename="transcript-{_stamp()}.csv"'
+        return response
+
+
+class MyTranscriptPdfView(APIView):
+    """Issues and signs a new transcript (D36) and returns it as a PDF with a verification QR code."""
+
+    required_permissions = {"GET": "transcript.view_own"}
+    throttle_scope = "export"
+
+    def get(self, request):
+        issued = signing.issue(request.user, _own_transcript(request))
+        content = pdf.render(issued)
+        record("transcript.export", request=request, object_type="transcript.pdf", object_id=issued.pk)
+        response = HttpResponse(content, content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="transcript-{_stamp()}.pdf"'
+        return response
+
+
+class VerifyTranscriptView(APIView):
+    """PUBLIC (AllowAny, reviewed exception, R-PERM): anyone holding a transcript PDF can check it. CSRF is
+    still enforced by the default authentication class. The id is an unguessable UUIDv4 and the caller must
+    also know the SHA-256, so a valid answer discloses only the name, date and credits the PDF already shows.
+    Always 200: an unknown id, a wrong hash, a revoked or a tampered record all answer ``{"valid": false}``.
+    A valid record answers ``valid: true`` plus the signed content: issuer, issue date, student id and name,
+    pass mark, the signed ``rows`` (term, course, score ...), ``credits_passed`` and the signing ``kid``."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = verify_throttle_classes()  # per network prefix, 30/hour
+    throttle_scope = "verify"
+
+    def post(self, request):
+        body = VerifyTranscriptSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        transcript_id = body.validated_data["transcript_id"]
+        row = IssuedTranscript.objects.filter(pk=transcript_id).first()
+        valid = bool(
+            row is not None and row.revoked_at is None
+            and hmac.compare_digest(body.validated_data["sha256"], row.sha256)
+            and signing.verify(row)
+        )
+        # The audit table is append-only and this endpoint is anonymous: a refusal is written at most once per
+        # network prefix per minute (every request is still in the access log and counted by the throttle).
+        if valid or cache.add(f"verify_denied:{network_prefix(getattr(request, 'client_ip', None))}", 1, 60):
+            record("transcript.verify", request=request, object_type="transcript", object_id=transcript_id,
+                   outcome=Outcome.SUCCESS if valid else Outcome.DENIED)
+        if not valid:
+            return Response({"valid": False})
+        payload = json.loads(row.payload)
+        # The signed content itself, so a reader can compare every line with the document (H1). Nothing here
+        # goes beyond what the PDF already shows to whoever holds its id and hash.
+        return Response({
+            "valid": True, "transcript_id": payload["transcript_id"], "issuer": payload["issuer"],
+            "issued_at": payload["issued_at"], "student_id": payload["student"]["id"],
+            "student_name": payload["student"]["full_name"], "pass_mark": payload["pass_mark"],
+            "rows": payload["rows"], "credits_passed": payload["credits_passed"], "kid": row.kid,
+        })
+
+
+class TranscriptPublicKeysView(APIView):
+    """PUBLIC: the transcript verification keys (current and retired) as a JWK set (never the JWT key)."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        return Response({"keys": signing.public_jwks()})
 
 
 class MyProgressView(APIView):
@@ -89,6 +187,7 @@ def _scoped_offerings(user, perm: str):
 
 
 class ProgressReportView(APIView):
+    paginated = True
     required_permissions = {"GET": "report.view"}
 
     def get(self, request):

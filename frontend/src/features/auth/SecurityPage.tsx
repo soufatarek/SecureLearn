@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
+import { QRCodeSVG } from 'qrcode.react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useAuth } from '@/auth/AuthContext'
@@ -17,6 +18,7 @@ import {
   type TotpConfirmValues,
 } from './schemas'
 import type { MfaFactor, SessionInfo, TotpSetup } from './types'
+import { RecoveryCodesCard } from './RecoveryCodesCard'
 import { createCredential, webauthnSupported } from './webauthn'
 
 export function SecurityPage() {
@@ -32,6 +34,7 @@ export function SecurityPage() {
       )}
       <ChangePasswordCard />
       <MfaCard />
+      {auth.me?.mfa_enabled && !auth.me.mfa_enrolment_required && <RecoveryCodesCard />}
       <SessionsCard />
     </div>
   )
@@ -293,11 +296,24 @@ function TotpConfirm({
   return (
     <form onSubmit={onSubmit} noValidate className="space-y-3 rounded-md border border-slate-200 p-4">
       <p className="text-sm text-slate-800">
-        Add this key to your authenticator app (choose &quot;enter a setup key&quot;), then enter the 6-digit code it shows.
-        The key is displayed only now.
+        Scan this QR code with your authenticator app, then enter the 6-digit code it shows. This QR code and key are shown
+        only once.
       </p>
+      <div className="inline-block rounded bg-white p-1">
+        <QRCodeSVG
+          value={setup.otpauth_uri}
+          size={200}
+          level="M"
+          marginSize={4}
+          bgColor="#ffffff"
+          fgColor="#000000"
+          role="img"
+          aria-label="QR code for authenticator app setup"
+        />
+      </div>
+      <p className="text-sm text-slate-800">Can&apos;t scan? Enter this key manually:</p>
       <p className="break-all rounded bg-slate-100 p-2 font-mono text-sm" aria-label="Setup key">
-        {setup.secret}
+        {setup.secret.replace(/\s+/g, '').replace(/(.{4})(?=.)/g, '$1 ')}
       </p>
       <ErrorBanner error={error} />
       <TextField
@@ -483,7 +499,12 @@ function SessionsCard() {
             rowKey={(s) => s.id}
             columns={[
               { header: 'Started', cell: (s) => new Date(s.created_at).toLocaleString() },
+              { header: 'Browser', cell: (s) => s.ua_family || 'Unknown' },
               { header: 'Network address', cell: (s) => s.ip ?? 'Unknown' },
+              {
+                header: 'Last refreshed',
+                cell: (s) => (s.last_refreshed_at ? new Date(s.last_refreshed_at).toLocaleString() : 'Never'),
+              },
               { header: 'Expires', cell: (s) => new Date(s.expires_at).toLocaleString() },
               { header: 'This device', cell: (s) => (s.current ? 'Yes' : '') },
               {

@@ -24,6 +24,7 @@ from apps.accounts.models import User, UserStatus
 from apps.audit.models import AuditLog
 from apps.audit.services import Outcome, record
 from apps.core.exceptions import Conflict
+from apps.core.params import enum_param
 from apps.core.pagination import DefaultPagination
 
 from . import catalogue
@@ -174,6 +175,8 @@ class RoleListView(APIView):
 
 
 class GrantListCreateView(APIView):
+    paginated = True
+    allowed_query_params = ("user", "role", "active",)
     required_permissions = {"GET": "role.view", "POST": ("role.grant", "instructor.assign")}
 
     def get(self, request):
@@ -184,17 +187,13 @@ class GrantListCreateView(APIView):
                 qs = qs.filter(user_id=uuid.UUID(user_id))
             except ValueError:
                 raise exceptions.ValidationError({"user": ["Invalid id."]}) from None
-        role = request.query_params.get("role")
+        role = enum_param(request, "role", RoleCode.values)
         if role:
-            if role not in RoleCode.values:
-                raise exceptions.ValidationError({"role": ["Unknown role."]})
             qs = qs.filter(role__code=role)
-        active = request.query_params.get("active")
+        active = enum_param(request, "active", ("true", "false"))
         if active is not None:
-            if active.lower() not in ("true", "false"):
-                raise exceptions.ValidationError({"active": ["Use true or false."]})
             q = _active_q(timezone.now())
-            qs = qs.filter(q) if active.lower() == "true" else qs.exclude(q)
+            qs = qs.filter(q) if active == "true" else qs.exclude(q)
         qs = qs.order_by("-valid_from", "pk")
         paginator = DefaultPagination()
         page = paginator.paginate_queryset(qs, request, view=self)
@@ -283,13 +282,15 @@ def _review_cutoff():
 
 
 class AccessReviewListView(APIView):
+    paginated = True
+    allowed_query_params = ("include_expired",)
     required_permissions = {"GET": "role.review"}
     EXPIRED_WINDOW = datetime.timedelta(days=90)
 
     def get(self, request):
         now = timezone.now()
         qs = grants_in_scope(request.user, "role.review").select_related("user", "role")
-        include_expired = request.query_params.get("include_expired", "").lower() == "true"
+        include_expired = enum_param(request, "include_expired", ("true", "false")) == "true"
         visible = _active_q(now)
         if include_expired:
             visible |= Q(valid_to__lte=now, valid_to__gt=now - self.EXPIRED_WINDOW)

@@ -5,7 +5,7 @@ import { useParams } from 'react-router-dom'
 import { z } from 'zod'
 import { useAuth } from '@/auth/AuthContext'
 import { Button, Card, DataTable, EmptyState, ErrorBanner, PageHeader, Spinner, TextArea, TextField } from '@/components/ui'
-import { api } from '@/lib/api'
+import { ApiError, api } from '@/lib/api'
 import type { Paginated } from '@/lib/types'
 import { useApiGet } from '@/lib/useApi'
 import { useAction } from './hooks'
@@ -28,14 +28,24 @@ const reasonField = z.string().trim().min(1, 'A reason is required').max(2000)
 const editSchema = z.object({ score: scoreField, reason: reasonField })
 type EditForm = z.infer<typeof editSchema>
 
-function EditScoreForm({ grade, onDone }: { grade: Grade; onDone: () => void }) {
+function EditScoreForm({ grade, onDone, onStale }: { grade: Grade; onDone: () => void; onStale: () => void }) {
   const { register, handleSubmit, formState: { errors } } = useForm<EditForm>({
     resolver: zodResolver(editSchema),
     defaultValues: { score: grade.score, reason: '' },
   })
   const { busy, error, run } = useAction()
   const submit = handleSubmit(async (v) => {
-    if (await run(() => api.patch(`/assessment/grades/${grade.id}/`, v))) onDone()
+    // If-Match carries the version this form was opened with (D35). On 412 someone else changed the grade:
+    // the server's message stays on screen and the gradebook is reloaded so the next try uses the new version.
+    const ok = await run(async () => {
+      try {
+        await api.patch(`/assessment/grades/${grade.id}/`, v, { headers: { 'If-Match': `"${grade.version}"` } })
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 412) onStale()
+        throw err
+      }
+    })
+    if (ok) onDone()
   })
   return (
     <form onSubmit={submit} className="mt-2 space-y-2" noValidate>
@@ -68,7 +78,7 @@ function CorrectionForm({ grade, onDone }: { grade: Grade; onDone: () => void })
 }
 
 // ---------------------------------------------------------------- gradebook (instructor, HoD read-only)
-function GradeActions({ grade, reload }: { grade: Grade; reload: () => void }) {
+export function GradeActions({ grade, reload }: { grade: Grade; reload: () => void }) {
   const { hasPermission } = useAuth()
   const [panel, setPanel] = useState<'edit' | 'correct' | null>(null)
   const { busy, error, run } = useAction()
@@ -96,7 +106,7 @@ function GradeActions({ grade, reload }: { grade: Grade; reload: () => void }) {
           <Button variant="secondary" onClick={() => setPanel(panel === 'correct' ? null : 'correct')}>Request correction</Button>
         )}
       </div>
-      {panel === 'edit' && <EditScoreForm grade={grade} onDone={done} />}
+      {panel === 'edit' && <EditScoreForm grade={grade} onDone={done} onStale={reload} />}
       {panel === 'correct' && <CorrectionForm grade={grade} onDone={done} />}
     </div>
   )

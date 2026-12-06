@@ -8,6 +8,7 @@ import logging
 
 import pytest
 from django.core import mail
+from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -15,7 +16,7 @@ from apps.accounts.models import User, UserSession, UserStatus
 from apps.accounts.services import auth as auth_service
 from apps.audit.models import AuditLog
 
-from .test_api_helpers import API, PASSWORD, add_totp, clear_state, login, make_user, totp_code  # noqa: F401
+from .test_api_helpers import API, PASSWORD, add_totp, adopt_token, clear_state, login, make_user, totp_code  # noqa: F401
 
 pytestmark = pytest.mark.django_db
 
@@ -24,7 +25,9 @@ def test_login_success_starts_session_and_me_works(api_client):
     user = make_user()
     res = login(api_client)
     assert res.status_code == 200
-    assert res.json() == {"mfa_required": False, "mfa_enrolment_required": False}
+    assert res.json()["token_type"] == "Bearer" and res.json()["access_token"]
+    assert {k: v for k, v in res.json().items() if k not in ("access_token", "token_type", "expires_in")} == {
+        "mfa_required": False, "mfa_enrolment_required": False}
     assert "sl_session" in res.cookies
     assert UserSession.objects.filter(user=user, revoked_at__isnull=True).count() == 1
     me = api_client.get(API + "me/")
@@ -52,7 +55,7 @@ def test_relogin_same_user_rotates_key_and_revokes_old_row(api_client):
     assert old_row.revoked_at is not None
     new_row = UserSession.objects.get(user=user, revoked_at__isnull=True)
     assert new_row.id != old_row.id
-    assert new_row.refresh_token_hash == hash_session_key(new_key)
+    assert new_row.session_key_hash == hash_session_key(new_key)
     assert api_client.get(API + "me/").status_code == 200
 
 
@@ -106,9 +109,9 @@ def test_lockout_after_five_failures_blocks_even_the_right_password(api_client):
     user.refresh_from_db()
     assert user.failed_logins == 5
     assert user.locked_until and user.locked_until > timezone.now()
-    res = login(api_client)  # correct password, still refused with the generic error
-    assert res.status_code == 400
-    assert res.json()["error"]["code"] == "invalid_credentials"
+    res = login(api_client)  # correct password, still refused: the limiter (D30) answers 429 first
+    assert res.status_code == 429
+    assert res.json()["error"]["code"] == "rate_limited" and res["Retry-After"]
     assert UserSession.objects.filter(user=user).count() == 0
     assert AuditLog.objects.filter(action="auth.lockout").exists()
 
@@ -129,6 +132,7 @@ def test_lock_expires_and_success_clears_counters(api_client):
     for _ in range(5):
         login(api_client, password="wrong-password-123")
     User.objects.filter(pk=user.pk).update(locked_until=timezone.now() - datetime.timedelta(seconds=1))
+    cache.clear()  # the limiter window (D30) has ended as well
     assert login(api_client).status_code == 200
     user.refresh_from_db()
     assert user.failed_logins == 0 and user.locked_until is None
@@ -271,6 +275,7 @@ def test_lookalike_email_never_reaches_the_account(api_client, real, variant):
         login(api_client, email=variant, password="wrong-password-123")
     user.refresh_from_db()
     assert user.failed_logins == 0 and user.locked_until is None  # cannot be used to lock the victim
+    # Only the variant's own pair/account keys are exhausted; the real owner is not collateral damage.
     assert login(api_client, email=real).status_code == 200
 
 
@@ -357,7 +362,7 @@ def test_user_with_totp_gets_no_session_until_second_factor(api_client):
     assert res.json() == {"mfa_required": True, "methods": ["totp"]}
     assert api_client.get(API + "me/").status_code == 401  # password alone is not a session
     assert UserSession.objects.filter(user=user).count() == 0
-    ok = api_client.post(API + "login/mfa/totp/", {"code": totp_code(secret)}, format="json")
+    ok = adopt_token(api_client, api_client.post(API + "login/mfa/totp/", {"code": totp_code(secret)}, format="json"))
     assert ok.status_code == 200
     assert api_client.get(API + "me/").status_code == 200
     assert AuditLog.objects.filter(action="auth.mfa", outcome="SUCCESS").exists()
@@ -369,7 +374,7 @@ def test_staff_without_factor_gets_enrolment_flag(api_client, world, settings):
     world.registrar.save()
     res = login(api_client, email=world.registrar.email)
     assert res.status_code == 200
-    assert res.json() == {"mfa_required": False, "mfa_enrolment_required": True}
+    assert res.json()["mfa_required"] is False and res.json()["mfa_enrolment_required"] is True
     # enrolment-only session (SPEC 8.1): the enrolment endpoints work, every other endpoint
     # (SELF ones included) answers mfa_required; see test_api_mfa_gate.py for the full matrix
     assert api_client.get(API + "mfa/factors/").status_code == 200

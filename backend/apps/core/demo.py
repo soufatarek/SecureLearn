@@ -96,3 +96,28 @@ def build_world(password: str | None = None, domain: str = "demo.securelearn.inv
             Enrolment.objects.get_or_create(user=u[key], offering=offering)
 
     return World(faculty, dept_cs, dept_math, term, course_cs, course_math, offering_cs, offering_math, **u)
+
+
+STAFF_KEYS = ("sysadmin", "registrar", "hod_cs", "instructor_cs", "instructor_math", "auditor")
+LOCKOUT_EMAIL = "dast_lockout@demo.securelearn.invalid"
+THIRD_STUDENT_KEY = "student_third"
+
+
+@transaction.atomic
+def build_extra_students(world: World, password: str | None, domain: str = "demo.securelearn.invalid") -> dict:
+    """Two more students for the DAST suite (WP6): ``dast_lockout`` (the brute-force victim, so no other test
+    account is ever locked) and ``student_third`` (a third owner for IDOR tests, enrolled in CS only).
+    Get-or-create, so it is safe to run again."""
+    students = {
+        "dast_lockout": (LOCKOUT_EMAIL, "DAST Lockout Student", [world.offering_math]),
+        THIRD_STUDENT_KEY: (f"{THIRD_STUDENT_KEY}@{domain}", "Demo Student Three", [world.offering_cs]),
+    }
+    out = {}
+    for key, (email, name, offerings) in students.items():
+        user = _user(email, name, password)
+        if not user.role_grants.filter(role__code="STUDENT").exists():
+            grant_role(user=user, role_code="STUDENT", scope_type=ScopeType.UNIVERSITY, granted_by=world.registrar)
+        for offering in offerings:
+            Enrolment.objects.get_or_create(user=user, offering=offering)
+        out[key] = user
+    return out

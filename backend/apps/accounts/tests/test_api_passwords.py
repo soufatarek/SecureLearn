@@ -7,6 +7,7 @@ import urllib.error
 
 import pytest
 from django.core import mail
+from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -186,7 +187,40 @@ def test_reset_clears_lockout(api_client):
     confirm(api_client, token_from_mail())
     user.refresh_from_db()
     assert user.failed_logins == 0 and user.locked_until is None
-    assert login(api_client, password=NEW_PASSWORD).status_code == 200
+    # The confirm also lifted the account limiter (H2); sign in from another address to show the
+    # IP-keyed counters of the attacker's address are not what lets the owner in.
+    res = api_client.post(API + "login/", {"email": "alice@example.org", "password": NEW_PASSWORD},
+                          format="json", REMOTE_ADDR="10.9.9.9")
+    assert res.status_code == 200
+
+
+def test_reset_confirm_lifts_the_login_backoff_for_the_owner(api_client):
+    make_user()
+    for _ in range(5):
+        login(api_client, password="wrong-password-123")
+    assert login(api_client, password="wrong-password-123").status_code == 429  # limiter engaged
+    request_reset(api_client)
+    assert confirm(api_client, token_from_mail()).status_code == 200
+    assert login(api_client, password=NEW_PASSWORD).status_code == 200  # same address, limiter lifted
+
+
+def test_weak_password_on_reset_confirm_does_not_count_as_a_token_failure(api_client):
+    make_user()
+    request_reset(api_client)
+    token = token_from_mail()
+    for _ in range(8):  # more than the 5-failure threshold
+        r = confirm(api_client, token, password="short")
+        assert r.status_code == 400 and "new_password" in r.json()["error"]["fields"]
+    assert confirm(api_client, token).status_code == 200  # token still valid and not rate limited
+
+
+def test_invalid_tokens_count_but_valid_one_is_refused_once_blocked(api_client):
+    make_user()
+    request_reset(api_client)
+    token = token_from_mail()
+    for _ in range(5):
+        assert confirm(api_client, "bogus-token").status_code == 400
+    assert confirm(api_client, token).status_code == 429
 
 
 def test_expired_token_rejected(api_client):

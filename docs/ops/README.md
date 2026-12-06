@@ -14,5 +14,5 @@
 Config lives in `deploy/` (nginx, postgres, vault, logging, wazuh, hardening, backup, compose overlay) and
 `.github/` (CI, Semgrep rules, Dependabot, Gitleaks, ZAP rules).
 
-Compose profiles: `waf`, `edge`, `vault`, `logging`, `test`. Local development uses `sh deploy/scripts/init-secrets.sh`
+Compose profiles: `waf`, `edge`, `vault`, `logging`, `mail`, `test`, `loadtest` (with `deploy/compose/loadtest.yml` only). Local development uses `sh deploy/scripts/init-secrets.sh`
 (test-only secrets, including Cloudflare's always-pass Turnstile test secret) and `docker compose up -d --build`.

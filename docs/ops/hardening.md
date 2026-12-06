@@ -19,8 +19,9 @@ sudo ADMIN_VPN_CIDR=10.8.0.0/24 bash deploy/hardening/ufw.sh
 
 ## Egress allow-list (deploy/hardening/egress-allowlist.sh)
 
-Only the `egress` network can leave the host. `apply` drops metadata/link-local (169.254.0.0/16) and private ranges
-first, then allows `api.pwnedpasswords.com:443` (HIBP), `challenges.cloudflare.com:443` (Turnstile) and the SMTP relay
+Only the `egress` network and the ClamAV update network (`clamav_updates`, freshclam only; clamd has no route out) can leave the host. `EGRESS_SUBNET` takes both subnets, comma-separated. `apply` drops metadata/link-local (169.254.0.0/16) and private ranges
+first, then allows `api.pwnedpasswords.com:443` (HIBP), `challenges.cloudflare.com:443` (Turnstile),
+`database.clamav.net:443` (ClamAV signature updates for the `freshclam` container, WP2) and the SMTP relay
 (`SMTP_HOST`/`SMTP_PORT`); everything else is dropped and logged (`sl-egress-drop:`). Re-run hourly (systemd timer or
 cron) because destination IPs change. This complements R-NOFETCH (the server never fetches user-supplied URLs).
 

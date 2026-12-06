@@ -1,0 +1,489 @@
+{
+  "tool": "newman 6.1.3 (postman/newman:6-alpine)",
+  "collection": "docs/api/SecureLearn-security-flows.postman_collection.json",
+  "account": "instructor_cs@demo.securelearn.invalid (TOTP; one fresh code per part)",
+  "target": "isolated load-test project via https://localhost:8443 (socat sidecar to nginx)",
+  "note": "Bodies, headers, cookies, tokens and environment values are omitted on purpose; the full newman JSON holds live credentials of synthetic users.",
+  "parts": [
+    {
+      "part": "part1",
+      "stats": {
+        "iterations": {
+          "total": 1,
+          "pending": 0,
+          "failed": 0
+        },
+        "items": {
+          "total": 9,
+          "pending": 0,
+          "failed": 0
+        },
+        "scripts": {
+          "total": 19,
+          "pending": 0,
+          "failed": 0
+        },
+        "prerequests": {
+          "total": 9,
+          "pending": 0,
+          "failed": 0
+        },
+        "requests": {
+          "total": 14,
+          "pending": 0,
+          "failed": 0
+        },
+        "tests": {
+          "total": 9,
+          "pending": 0,
+          "failed": 0
+        },
+        "assertions": {
+          "total": 12,
+          "pending": 0,
+          "failed": 0
+        },
+        "testScripts": {
+          "total": 9,
+          "pending": 0,
+          "failed": 0
+        },
+        "prerequestScripts": {
+          "total": 10,
+          "pending": 0,
+          "failed": 0
+        }
+      },
+      "executions": [
+        {
+          "name": "1. csrf",
+          "method": "GET",
+          "url": "https://localhost:8443/api/v1/csrf/",
+          "status": 200,
+          "response_ms": 63,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            },
+            {
+              "name": "csrf token present",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "2. login (password stage)",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/login/",
+          "status": 200,
+          "response_ms": 114,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            },
+            {
+              "name": "second factor requested for staff",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "2. login (password stage)",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/login/",
+          "status": 200,
+          "response_ms": 114,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            },
+            {
+              "name": "second factor requested for staff",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "3. login/mfa/totp",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/login/mfa/totp/",
+          "status": 200,
+          "response_ms": 70,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "3. login/mfa/totp",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/login/mfa/totp/",
+          "status": 200,
+          "response_ms": 70,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "4. me",
+          "method": "GET",
+          "url": "https://localhost:8443/api/v1/auth/me/",
+          "status": 200,
+          "response_ms": 27,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            },
+            {
+              "name": "no secrets in body",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "5. refresh (first rotation)",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/refresh/",
+          "status": 200,
+          "response_ms": 41,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "5. refresh (first rotation)",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/refresh/",
+          "status": 200,
+          "response_ms": 41,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "6. refresh (second rotation: the first cookie is now two generations old)",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/refresh/",
+          "status": 200,
+          "response_ms": 28,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "6. refresh (second rotation: the first cookie is now two generations old)",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/refresh/",
+          "status": 200,
+          "response_ms": 28,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "7. other student transcript (expect 403 or 404)",
+          "method": "GET",
+          "url": "https://localhost:8443/api/v1/records/transcripts/<uuid>/",
+          "status": 403,
+          "response_ms": 39,
+          "assertions": [
+            {
+              "name": "refused",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "8. logout",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/logout/",
+          "status": 204,
+          "response_ms": 38,
+          "assertions": [
+            {
+              "name": "status 204",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "8. logout",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/logout/",
+          "status": 204,
+          "response_ms": 38,
+          "assertions": [
+            {
+              "name": "status 204",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "9. me with the old token (expect 401)",
+          "method": "GET",
+          "url": "https://localhost:8443/api/v1/auth/me/",
+          "status": 401,
+          "response_ms": 28,
+          "assertions": [
+            {
+              "name": "status 401",
+              "passed": true
+            }
+          ]
+        }
+      ],
+      "failures": 0
+    },
+    {
+      "part": "part2",
+      "stats": {
+        "iterations": {
+          "total": 1,
+          "pending": 0,
+          "failed": 0
+        },
+        "items": {
+          "total": 7,
+          "pending": 0,
+          "failed": 0
+        },
+        "scripts": {
+          "total": 16,
+          "pending": 0,
+          "failed": 0
+        },
+        "prerequests": {
+          "total": 7,
+          "pending": 0,
+          "failed": 0
+        },
+        "requests": {
+          "total": 12,
+          "pending": 0,
+          "failed": 0
+        },
+        "tests": {
+          "total": 7,
+          "pending": 0,
+          "failed": 0
+        },
+        "assertions": {
+          "total": 10,
+          "pending": 0,
+          "failed": 0
+        },
+        "testScripts": {
+          "total": 7,
+          "pending": 0,
+          "failed": 0
+        },
+        "prerequestScripts": {
+          "total": 9,
+          "pending": 0,
+          "failed": 0
+        }
+      },
+      "executions": [
+        {
+          "name": "10. csrf",
+          "method": "GET",
+          "url": "https://localhost:8443/api/v1/csrf/",
+          "status": 200,
+          "response_ms": 68,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            },
+            {
+              "name": "csrf token present",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "11. login (password stage)",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/login/",
+          "status": 200,
+          "response_ms": 92,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            },
+            {
+              "name": "second factor requested for staff",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "11. login (password stage)",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/login/",
+          "status": 200,
+          "response_ms": 92,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            },
+            {
+              "name": "second factor requested for staff",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "12. login/mfa/totp",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/login/mfa/totp/",
+          "status": 200,
+          "response_ms": 50,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "12. login/mfa/totp",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/login/mfa/totp/",
+          "status": 200,
+          "response_ms": 50,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "13. refresh (rotation 1 of 2)",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/refresh/",
+          "status": 200,
+          "response_ms": 34,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "13. refresh (rotation 1 of 2)",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/refresh/",
+          "status": 200,
+          "response_ms": 34,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "14. refresh (rotation 2 of 2)",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/refresh/",
+          "status": 200,
+          "response_ms": 37,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "14. refresh (rotation 2 of 2)",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/refresh/",
+          "status": 200,
+          "response_ms": 37,
+          "assertions": [
+            {
+              "name": "status 200",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "15. replay the oldest refresh cookie (expect 401 refresh_reuse)",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/refresh/",
+          "status": 401,
+          "response_ms": 45,
+          "assertions": [
+            {
+              "name": "status 401",
+              "passed": true
+            },
+            {
+              "name": "error code refresh_reuse",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "15. replay the oldest refresh cookie (expect 401 refresh_reuse)",
+          "method": "POST",
+          "url": "https://localhost:8443/api/v1/auth/refresh/",
+          "status": 401,
+          "response_ms": 45,
+          "assertions": [
+            {
+              "name": "status 401",
+              "passed": true
+            },
+            {
+              "name": "error code refresh_reuse",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "16. me after reuse revoked the family (expect 401)",
+          "method": "GET",
+          "url": "https://localhost:8443/api/v1/auth/me/",
+          "status": 401,
+          "response_ms": 17,
+          "assertions": [
+            {
+              "name": "status 401",
+              "passed": true
+            }
+          ]
+        }
+      ],
+      "failures": 0
+    }
+  ]
+}

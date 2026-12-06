@@ -1,5 +1,6 @@
 # secrets and local env
 secrets/
+secrets-loadtest/
 .env
 *.pem
 *.key
@@ -11,6 +12,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 backend/db.sqlite3
+backend/var/
 # node
 frontend/node_modules/
 frontend/dist/
@@ -20,3 +22,19 @@ frontend/dist/
 .idea/
 .DS_Store
 Thumbs.db
+
+# load-test credentials for synthetic accounts (mint_loadtest_sessions output)
+loadtest/out/
+
+# DAST scratch (credentials of synthetic accounts)
+security-tests/out/
+security-tests/evidence-out/
+deploy/loadtest/nginx.loadtest.conf
+zz-certtest-*/
+
+# coursework deliverables: submitted via Moodle, not published
+docs/*.docx
+docs/*.pptx
+docs/*.xlsx
+docs/*.pdf
+docs/~$*

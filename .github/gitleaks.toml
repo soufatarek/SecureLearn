@@ -9,5 +9,6 @@ paths = [
   '''backend/config/settings/test\.py''',   # deterministic test-only keys (documented in the file)
   '''docs/.*''',
   '''\.env\.example''',
+  '''backend/apps/accounts/tests/test_api_hardening_wp1\.py''',  # throwaway new_password literal sent with a bogus reset token (expects 400/429)
   '''frontend/src/.*\.test\.tsx?''',      # placeholder passwords in UI tests
 ]

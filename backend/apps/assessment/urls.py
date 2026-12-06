@@ -12,6 +12,12 @@ urlpatterns = [
     path("assignments/<uuid:pk>/", views.AssignmentDetail.as_view(), name="assignment"),
     path("assignments/<uuid:assignment_id>/submission/", views.OwnSubmissionView.as_view(), name="own-submission"),
     path("assignments/<uuid:assignment_id>/submissions/", views.SubmissionList.as_view(), name="submissions"),
+    path("assignments/<uuid:assignment_id>/files/", views.AssignmentFilesView.as_view(), name="assignment-files"),
+    path("assignments/<uuid:assignment_id>/files/mine/", views.OwnAssignmentFilesView.as_view(),
+         name="assignment-files-mine"),
+    path("submission-files/<uuid:pk>/", views.SubmissionFileDetail.as_view(), name="submission-file"),
+    path("submission-files/<uuid:pk>/download/", views.SubmissionFileDownload.as_view(),
+         name="submission-file-download"),
     path("assignments/<uuid:assignment_id>/similarity/", views.SimilarityView.as_view(), name="similarity"),
     # quizzes
     path("offerings/<uuid:offering_id>/quizzes/", views.QuizListCreate.as_view(), name="quizzes"),

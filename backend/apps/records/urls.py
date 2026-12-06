@@ -8,6 +8,10 @@ app_name = "records"
 
 urlpatterns = [
     path("my/transcript/", views.MyTranscriptView.as_view(), name="my-transcript"),
+    path("my/transcript/csv/", views.MyTranscriptCsvView.as_view(), name="my-transcript-csv"),
+    path("my/transcript/pdf/", views.MyTranscriptPdfView.as_view(), name="my-transcript-pdf"),
+    path("transcripts/verify/", views.VerifyTranscriptView.as_view(), name="transcript-verify"),
+    path("transcripts/public-keys/", views.TranscriptPublicKeysView.as_view(), name="transcript-public-keys"),
     path("my/progress/", views.MyProgressView.as_view(), name="my-progress"),
     path("transcripts/<uuid:user_id>/", views.TranscriptView.as_view(), name="transcript"),
     path("my/certificates/", views.MyCertificatesView.as_view(), name="my-certificates"),

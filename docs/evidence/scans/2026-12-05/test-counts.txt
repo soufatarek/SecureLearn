@@ -1,0 +1,11 @@
+Backend tests, 2026-12-05, branch milestone3-srs-conformance (commit f260d6e, WP7c)
+
+SQLite (measured today on this host, Windows, Python 3.14.3):
+  cd backend && DJANGO_SETTINGS_MODULE=config.settings.test .venv/Scripts/python.exe -m pytest -p no:cacheprovider -q
+  1175 passed, 47 skipped in 171.86s (0:02:51)
+  (skips are Postgres-only or Linux-only tests, e.g. gunicorn needs fcntl)
+
+PostgreSQL (not re-run in this step):
+  1172 passed -- source: latest verified run of
+  docker compose --profile test run --rm --build --no-deps test
+  as reported by the latest earlier run, made before this evidence was collected.

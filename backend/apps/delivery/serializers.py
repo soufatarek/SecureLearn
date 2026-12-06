@@ -8,6 +8,7 @@ import datetime
 
 from django.utils import timezone
 from rest_framework import serializers
+from apps.core.serializers import StrictModelSerializer, StrictSerializer
 
 from apps.core.sanitiser import PROFILE_BASIC, PROFILE_RICH, sanitise_html
 
@@ -28,7 +29,7 @@ def _clean_required(value: str, profile: str = PROFILE_BASIC) -> str:
 
 
 # ------------------------------------------------------------------ content
-class ContentItemSerializer(serializers.ModelSerializer):
+class ContentItemSerializer(StrictModelSerializer):
     module_id = serializers.UUIDField(read_only=True)
     title = serializers.CharField(max_length=255)
     body_html_sanitised = serializers.CharField(max_length=MAX_PAGE_CHARS, required=False, allow_blank=True)
@@ -65,7 +66,7 @@ class ContentItemSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class ModuleSerializer(serializers.ModelSerializer):
+class ModuleSerializer(StrictModelSerializer):
     offering_id = serializers.UUIDField(read_only=True)
     title = serializers.CharField(max_length=255)
     items = ContentItemSerializer(many=True, read_only=True)
@@ -78,7 +79,7 @@ class ModuleSerializer(serializers.ModelSerializer):
 
 
 # ------------------------------------------------------------------ announcements / forum
-class PublicAnnouncementSerializer(serializers.ModelSerializer):
+class PublicAnnouncementSerializer(StrictModelSerializer):
     """Anonymous view: no author, no offering."""
 
     class Meta:
@@ -87,7 +88,7 @@ class PublicAnnouncementSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class AnnouncementSerializer(serializers.ModelSerializer):
+class AnnouncementSerializer(StrictModelSerializer):
     offering_id = serializers.UUIDField(read_only=True)
     author_name = serializers.CharField(source="author.full_name", read_only=True)
     body_sanitised = serializers.CharField(max_length=MAX_POST_CHARS)
@@ -101,7 +102,7 @@ class AnnouncementSerializer(serializers.ModelSerializer):
         return _clean_required(value)
 
 
-class ForumPostSerializer(serializers.ModelSerializer):
+class ForumPostSerializer(StrictModelSerializer):
     offering_id = serializers.UUIDField(read_only=True)
     author_id = serializers.UUIDField(read_only=True)
     author_name = serializers.CharField(source="author.full_name", read_only=True)
@@ -117,7 +118,7 @@ class ForumPostSerializer(serializers.ModelSerializer):
 
 
 # ------------------------------------------------------------------ messages
-class MessageSerializer(serializers.ModelSerializer):
+class MessageSerializer(StrictModelSerializer):
     author_id = serializers.UUIDField(read_only=True)
     recipient_id = serializers.UUIDField(read_only=True)
     author_name = serializers.CharField(source="author.full_name", read_only=True)
@@ -129,7 +130,7 @@ class MessageSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class MessageCreateSerializer(serializers.Serializer):
+class MessageCreateSerializer(StrictSerializer):
     recipient_id = serializers.UUIDField()
     body = serializers.CharField(max_length=MAX_MESSAGE_CHARS)
 
@@ -137,13 +138,13 @@ class MessageCreateSerializer(serializers.Serializer):
         return _clean_required(value)
 
 
-class ContactSerializer(serializers.Serializer):
+class ContactSerializer(StrictSerializer):
     id = serializers.UUIDField(read_only=True)
     full_name = serializers.CharField(read_only=True)
 
 
 # ------------------------------------------------------------------ attendance
-class AttendanceSerializer(serializers.ModelSerializer):
+class AttendanceSerializer(StrictModelSerializer):
     user_id = serializers.UUIDField(read_only=True)
     user_name = serializers.CharField(source="user.full_name", read_only=True)
 
@@ -153,12 +154,12 @@ class AttendanceSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class AttendanceRecordSerializer(serializers.Serializer):
+class AttendanceRecordSerializer(StrictSerializer):
     user_id = serializers.UUIDField()
     status = serializers.ChoiceField(choices=AttendanceStatus.choices)
 
 
-class AttendanceBulkSerializer(serializers.Serializer):
+class AttendanceBulkSerializer(StrictSerializer):
     session_date = serializers.DateField()
     records = AttendanceRecordSerializer(many=True, allow_empty=False, max_length=MAX_ATTENDANCE_RECORDS)
 

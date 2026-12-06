@@ -1,5 +1,5 @@
 # Production overlay:
-#   docker compose -f docker-compose.yml -f deploy/compose/prod.yml --profile waf --profile edge up -d
+#   docker compose -f docker-compose.yml -f deploy/compose/prod.yml --profile waf --profile edge --profile storage up -d
 # - nginx and the WAF are no longer published: the only way in is
 #   Cloudflare -> cloudflared -> waf -> nginx (a local client could otherwise spoof CF-Connecting-IP).
 # - the WAF verifies nginx's certificate (mount the Origin CA and set PROXY_SSL_CA_CERT_FILE).
@@ -16,14 +16,29 @@ x-turnstile-required: &turnstile-required
   TURNSTILE_ALLOW_TEST_CONFIG: "false"
   EMAIL_USE_TLS: "true"           # never send mail in clear text in production
 
+# SIEM log shipping (profile logging, docs/ops/logging-siem.md): promtail reads Docker's json-file logs, but Docker
+# Desktop defaults to the `local` driver, which promtail cannot read. The services whose logs feed Loki/Wazuh pin
+# json-file with the same rotation as ClamAV (10 MB x 3). Changing this recreates the container (postgres included).
+x-json-logs: &json-logs
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
 services:
+  postgres:
+    logging: *json-logs
   migrate:
     environment: *turnstile-required
   backend:
-    environment: *turnstile-required
+    logging: *json-logs
+    # 8 gunicorn workers (default 3): docs/evidence/loadtest/2026-12-05/RESULTS.md run 3 (median 130.6 ms vs 932.8 ms).
+    environment:
+      <<: *turnstile-required
+      GUNICORN_WORKERS: "8"
   worker:
+    logging: *json-logs
     environment: *turnstile-required
   nginx:
+    logging: *json-logs
     ports: !reset []
     # Not on "edge": only the WAF can reach nginx, so a changed tunnel ingress cannot skip ModSecurity.
     networks: !override
@@ -34,6 +49,7 @@ services:
     environment:
       TURNSTILE_SITE_KEY: "${TURNSTILE_SITE_KEY:?set the real Turnstile site key}"
   waf:
+    logging: *json-logs
     ports: !reset []
     environment:
       PROXY_SSL_VERIFY: "on"

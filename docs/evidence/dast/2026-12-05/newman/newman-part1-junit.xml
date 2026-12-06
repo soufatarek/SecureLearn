@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="SecureLearn security flows" tests="9" time="0.739">
+  <testsuite name="1. csrf" id="c901ec23-daf3-4fc6-bf6d-f040b6e97e14" timestamp="2026-12-05T18:18:45.307Z" tests="2" failures="0" errors="0" time="0.063">
+    <testcase name="status 200" time="0.063" classname="SecureLearnSecurityFlows"/>
+    <testcase name="csrf token present" time="0.063" classname="SecureLearnSecurityFlows"/>
+  </testsuite>
+  <testsuite name="2. login (password stage)" id="f6b1f3b5-e80a-49e5-b315-fe353c5c42f2" timestamp="2026-12-05T18:18:45.307Z" tests="2" failures="0" errors="0" time="0.114">
+    <testcase name="status 200" time="0.114" classname="SecureLearnSecurityFlows"/>
+    <testcase name="second factor requested for staff" time="0.114" classname="SecureLearnSecurityFlows"/>
+  </testsuite>
+  <testsuite name="3. login/mfa/totp" id="9e6fca96-3193-4b95-bb58-498d21c8d70f" timestamp="2026-12-05T18:18:45.307Z" tests="1" failures="0" errors="0" time="0.070">
+    <testcase name="status 200" time="0.070" classname="SecureLearnSecurityFlows"/>
+  </testsuite>
+  <testsuite name="4. me" id="4e6db381-84bd-4d39-bee5-407127307742" timestamp="2026-12-05T18:18:45.307Z" tests="2" failures="0" errors="0" time="0.027">
+    <testcase name="status 200" time="0.027" classname="SecureLearnSecurityFlows"/>
+    <testcase name="no secrets in body" time="0.027" classname="SecureLearnSecurityFlows"/>
+  </testsuite>
+  <testsuite name="5. refresh (first rotation)" id="a537938a-9718-466a-bd46-2499dc63fe9c" timestamp="2026-12-05T18:18:45.307Z" tests="1" failures="0" errors="0" time="0.041">
+    <testcase name="status 200" time="0.041" classname="SecureLearnSecurityFlows"/>
+  </testsuite>
+  <testsuite name="6. refresh (second rotation: the first cookie is now two generations old)" id="f2c121ce-86c7-48af-bf99-e7672409c7f1" timestamp="2026-12-05T18:18:45.307Z" tests="1" failures="0" errors="0" time="0.028">
+    <testcase name="status 200" time="0.028" classname="SecureLearnSecurityFlows"/>
+  </testsuite>
+  <testsuite name="7. other student transcript (expect 403 or 404)" id="16fa0871-85b6-42ad-8779-4d16ad51cce8" timestamp="2026-12-05T18:18:45.307Z" tests="1" failures="0" errors="0" time="0.039">
+    <testcase name="refused" time="0.039" classname="SecureLearnSecurityFlows"/>
+  </testsuite>
+  <testsuite name="8. logout" id="214c8637-26cb-4b0b-b4bc-1693bdb4cbb5" timestamp="2026-12-05T18:18:45.307Z" tests="1" failures="0" errors="0" time="0.038">
+    <testcase name="status 204" time="0.038" classname="SecureLearnSecurityFlows"/>
+  </testsuite>
+  <testsuite name="9. me with the old token (expect 401)" id="26a87f0c-0774-46c2-b0f6-dbf7fbc08ef7" timestamp="2026-12-05T18:18:45.307Z" tests="1" failures="0" errors="0" time="0.028">
+    <testcase name="status 401" time="0.028" classname="SecureLearnSecurityFlows"/>
+  </testsuite>
+</testsuites>

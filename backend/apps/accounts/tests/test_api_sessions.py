@@ -17,17 +17,17 @@ def test_list_sessions_shows_only_own_active_with_current_flag(client_for):
     alice, bob = make_user(), make_user("bob@example.org")
     a1, a2, b1 = client_for(alice), client_for(alice), client_for(bob)
     revoked = UserSession.objects.filter(user=alice).first()
-    extra = UserSession.objects.create(user=alice, refresh_token_hash="f" * 64, expires_at=timezone.now(),
+    extra = UserSession.objects.create(user=alice, session_key_hash="f" * 64, expires_at=timezone.now(),
                                        revoked_at=timezone.now())
     res = a1.get(API + "sessions/")
     assert res.status_code == 200
     rows = res.json()
     assert len(rows) == 2 and sum(r["current"] for r in rows) == 1
-    assert all(set(r) == {"id", "ip", "created_at", "expires_at", "current"} for r in rows)
+    assert all(set(r) == {"id", "ip", "ua_family", "created_at", "last_refreshed_at", "expires_at", "current"} for r in rows)
     ids = {r["id"] for r in rows}
     assert str(extra.pk) not in ids
     assert not ids & {str(s.pk) for s in UserSession.objects.filter(user=bob)}
-    assert "refresh_token_hash" not in res.content.decode()
+    assert "session_key_hash" not in res.content.decode() and "device_hash" not in res.content.decode()
     assert revoked and b1 and a2
 
 

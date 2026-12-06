@@ -9,6 +9,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from rest_framework import serializers
+from apps.core.serializers import StrictModelSerializer, StrictSerializer
 
 from apps.assessment.models import (
     Assignment,
@@ -23,6 +24,7 @@ from apps.assessment.models import (
     Quiz,
     QuizAttempt,
     Submission,
+    SubmissionFile,
 )
 
 from .services.quiz import visible_answers, MARKS_KEY
@@ -34,12 +36,12 @@ SCORE = {"max_digits": 5, "decimal_places": 2}
 MAX_RUBRIC_CRITERIA = 20
 
 
-class RubricCriterionSerializer(serializers.Serializer):
+class RubricCriterionSerializer(StrictSerializer):
     criterion = serializers.CharField(max_length=200, trim_whitespace=True)  # plain text, rendered as text
     max_points = serializers.DecimalField(min_value=Decimal("0.01"), **SCORE)
 
 
-class AssignmentSerializer(serializers.ModelSerializer):
+class AssignmentSerializer(StrictModelSerializer):
     title = serializers.CharField(max_length=300)
     instructions = serializers.CharField(max_length=20_000)
     max_score = serializers.DecimalField(min_value=Decimal("0.01"), **SCORE)
@@ -66,11 +68,11 @@ class AssignmentSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class SubmissionInputSerializer(serializers.Serializer):
+class SubmissionInputSerializer(StrictSerializer):
     answer_html = serializers.CharField(max_length=400_000)
 
 
-class OwnSubmissionSerializer(serializers.ModelSerializer):
+class OwnSubmissionSerializer(StrictModelSerializer):
     """What a student sees of their own submission (no similarity score)."""
 
     class Meta:
@@ -79,7 +81,7 @@ class OwnSubmissionSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class SubmissionSerializer(serializers.ModelSerializer):
+class SubmissionSerializer(StrictModelSerializer):
     student_name = serializers.CharField(source="student.full_name", read_only=True)
 
     class Meta:
@@ -90,7 +92,7 @@ class SubmissionSerializer(serializers.ModelSerializer):
 
 
 # --------------------------------------------------------------------------- quizzes
-class QuizSerializer(serializers.ModelSerializer):
+class QuizSerializer(StrictModelSerializer):
     title = serializers.CharField(max_length=300)
     time_limit = serializers.IntegerField(min_value=1, max_value=600)
 
@@ -129,7 +131,7 @@ def _validate_key(qtype: str, options, key):
     return {"accepted": accepted, "case_sensitive": bool(key.get("case_sensitive", False))}
 
 
-class QuestionSerializer(serializers.ModelSerializer):
+class QuestionSerializer(StrictModelSerializer):
     """Staff view of a question. The key can be written, never read (D12)."""
 
     body = serializers.CharField(max_length=5000)
@@ -168,7 +170,7 @@ class QuestionSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class StudentQuestionSerializer(serializers.ModelSerializer):
+class StudentQuestionSerializer(StrictModelSerializer):
     """What a student sees while attempting: never any key or guidance."""
 
     class Meta:
@@ -177,7 +179,7 @@ class StudentQuestionSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class OwnAttemptSerializer(serializers.ModelSerializer):
+class OwnAttemptSerializer(StrictModelSerializer):
     answers = serializers.SerializerMethodField()
 
     class Meta:
@@ -189,7 +191,7 @@ class OwnAttemptSerializer(serializers.ModelSerializer):
         return visible_answers(obj.answers_json)
 
 
-class StaffAttemptSerializer(serializers.ModelSerializer):
+class StaffAttemptSerializer(StrictModelSerializer):
     student_name = serializers.CharField(source="student.full_name", read_only=True)
     answers = serializers.SerializerMethodField()
     marks = serializers.SerializerMethodField()
@@ -206,16 +208,16 @@ class StaffAttemptSerializer(serializers.ModelSerializer):
         return (obj.answers_json or {}).get(MARKS_KEY) or {}
 
 
-class AnswersInputSerializer(serializers.Serializer):
+class AnswersInputSerializer(StrictSerializer):
     answers = serializers.DictField(required=True)
 
 
-class SubmitAttemptInputSerializer(serializers.Serializer):
+class SubmitAttemptInputSerializer(StrictSerializer):
     answers = serializers.DictField(required=False)
 
 
 # --------------------------------------------------------------------------- grades
-class GradeSerializer(serializers.ModelSerializer):
+class GradeSerializer(StrictModelSerializer):
     """Staff/HoD view of a grade. Scores are changed only by workflow endpoints."""
 
     student_id = serializers.UUIDField(source="enrolment.user_id", read_only=True)
@@ -228,7 +230,7 @@ class GradeSerializer(serializers.ModelSerializer):
         model = Grade
         fields = ["id", "enrolment", "student_id", "student_name", "offering_id", "course_code",
                   "assessment_type", "assessment_id", "assessment_title", "score", "rubric_scores", "status",
-                  "graded_by", "approved_by", "updated_at"]
+                  "graded_by", "approved_by", "version", "updated_at"]
         read_only_fields = fields
 
     def get_assessment_title(self, obj):
@@ -238,7 +240,7 @@ class GradeSerializer(serializers.ModelSerializer):
         return titles.get(str(obj.assessment_id), "")
 
 
-class MyGradeSerializer(serializers.ModelSerializer):
+class MyGradeSerializer(StrictModelSerializer):
     """A student's own PUBLISHED grade (no grader/approver identities)."""
 
     offering_id = serializers.UUIDField(source="enrolment.offering_id", read_only=True)
@@ -250,7 +252,7 @@ class MyGradeSerializer(serializers.ModelSerializer):
     class Meta:
         model = Grade
         fields = ["id", "offering_id", "course_code", "course_title", "assessment_type", "assessment_id",
-                  "assessment_title", "score", "rubric_scores", "status", "published_at"]
+                  "assessment_title", "score", "rubric_scores", "status", "version", "published_at"]
         read_only_fields = fields
 
     get_assessment_title = GradeSerializer.get_assessment_title
@@ -267,7 +269,7 @@ def _score_or_rubric(attrs):
     return attrs
 
 
-class GradeEnterSerializer(serializers.Serializer):
+class GradeEnterSerializer(StrictSerializer):
     enrolment_id = serializers.UUIDField()
     assessment_type = serializers.ChoiceField(choices=AssessmentType.choices)
     assessment_id = serializers.UUIDField()
@@ -278,7 +280,7 @@ class GradeEnterSerializer(serializers.Serializer):
         return _score_or_rubric(attrs)
 
 
-class GradeEditSerializer(serializers.Serializer):
+class GradeEditSerializer(StrictSerializer):
     score = serializers.DecimalField(min_value=0, required=False, **SCORE)
     rubric_scores = _rubric_scores_field()
     reason = serializers.CharField(max_length=2000)
@@ -287,16 +289,17 @@ class GradeEditSerializer(serializers.Serializer):
         return _score_or_rubric(attrs)
 
 
-class ReasonSerializer(serializers.Serializer):
+class ReasonSerializer(StrictSerializer):
     reason = serializers.CharField(max_length=2000)
 
 
-class BulkIdsSerializer(serializers.Serializer):
+class BulkIdsSerializer(StrictSerializer):
     ids = serializers.ListField(child=serializers.UUIDField(), min_length=1, max_length=200)
 
 
-class GradeHistorySerializer(serializers.ModelSerializer):
+class GradeHistorySerializer(StrictModelSerializer):
     changed_by_name = serializers.CharField(source="changed_by.full_name", read_only=True)
+    reason = serializers.CharField(read_only=True)  # encrypted field: explicit, else DRF's ModelField leaks ciphertext
 
     class Meta:
         model = GradeHistory
@@ -305,20 +308,25 @@ class GradeHistorySerializer(serializers.ModelSerializer):
 
 
 # --------------------------------------------------------------------------- change requests
-class GradeRequestCreateSerializer(serializers.Serializer):
+class GradeRequestCreateSerializer(StrictSerializer):
     grade_id = serializers.UUIDField()
     kind = serializers.ChoiceField(choices=GradeRequestKind.choices)
     reason = serializers.CharField(max_length=2000)
     proposed_score = serializers.DecimalField(min_value=0, required=False, allow_null=True, **SCORE)
 
 
-class GradeRequestSerializer(serializers.ModelSerializer):
+class GradeRequestSerializer(StrictModelSerializer):
     grade_id = serializers.UUIDField(read_only=True)
     student_name = serializers.CharField(source="grade.enrolment.user.full_name", read_only=True)
     course_code = serializers.CharField(source="grade.enrolment.offering.course.code", read_only=True)
     assessment_type = serializers.CharField(source="grade.assessment_type", read_only=True)
     current_score = serializers.DecimalField(source="grade.score", read_only=True, **SCORE)
     requested_by_name = serializers.CharField(source="requested_by.full_name", read_only=True)
+    reason = serializers.CharField(read_only=True)  # encrypted field: explicit, else DRF's ModelField leaks ciphertext
+    decision_note = serializers.SerializerMethodField()
+
+    def get_decision_note(self, obj) -> str:
+        return obj.decision_note or ""
 
     class Meta:
         model = GradeChangeRequest
@@ -328,7 +336,46 @@ class GradeRequestSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class DecisionSerializer(serializers.Serializer):
+class DecisionSerializer(StrictSerializer):
     decision = serializers.ChoiceField(choices=[GradeRequestStatus.APPROVED, GradeRequestStatus.REJECTED])
     note = serializers.CharField(max_length=2000)
     final_score = serializers.DecimalField(min_value=0, required=False, allow_null=True, **SCORE)
+
+
+# --------------------------------------------------------------------------- coursework files (WP2)
+def _utc_iso(value) -> str:
+    import datetime as _dt
+
+    return value.astimezone(_dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+class SubmissionFileReceiptSerializer(StrictModelSerializer):
+    """The receipt a student keeps: metadata and the SHA-256, never the content or a storage path."""
+
+    assignment_id = serializers.UUIDField(read_only=True)
+    received_at = serializers.SerializerMethodField()
+    receipt = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SubmissionFile
+        fields = ["id", "assignment_id", "original_filename", "extension", "size_bytes", "sha256", "received_at",
+                  "is_late", "scan_status", "receipt"]
+        read_only_fields = fields
+
+    def get_received_at(self, obj) -> str:
+        return _utc_iso(obj.received_at)
+
+    def get_receipt(self, obj) -> str:
+        stamp = _utc_iso(obj.received_at).removesuffix("Z")
+        return f"SecureLearn receipt {obj.pk}: SHA-256 {obj.sha256} received {stamp} UTC"
+
+
+class StaffSubmissionFileSerializer(SubmissionFileReceiptSerializer):
+    student = serializers.SerializerMethodField()
+
+    class Meta(SubmissionFileReceiptSerializer.Meta):
+        fields = SubmissionFileReceiptSerializer.Meta.fields + ["student"]
+        read_only_fields = fields
+
+    def get_student(self, obj) -> dict:
+        return {"id": str(obj.student_id), "full_name": obj.student.full_name}

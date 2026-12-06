@@ -3,5 +3,9 @@
 **/.venv
 **/__pycache__
 secrets
+secrets-loadtest
 .git
 backend
+loadtest/out
+docs
+deploy/loadtest/nginx.loadtest.conf

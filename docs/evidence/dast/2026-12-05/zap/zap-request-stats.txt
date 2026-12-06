@@ -1,0 +1,48 @@
+ZAP active scan request statistics (from the nginx JSON access log of the isolated load-test project)
+window: 2026-12-05T18:00:07+00:00 to 2026-12-05T18:15:16+00:00  requests: 51329
+status code histogram:
+  200: 702
+  201: 219
+  301: 3062
+  400: 6637
+  401: 20
+  403: 10268
+  404: 30092
+  405: 14
+  415: 129
+  429: 186
+
+distinct API paths that returned 2xx: 33 (total 2xx responses 921)
+     254  /api/v1/assessment/offerings/UUID/quizzes/
+      38  /api/v1/academics/offerings/UUID/instructors/
+      34  /index.html
+      33  /api/v1/delivery/messages/
+      33  /api/v1/privacy/consents/
+      33  /api/v1/privacy/dsr/
+      23  /api/v1/academics/offerings/UUID/enrolments/
+      23  /api/v1/auth/me/profile/
+      23  /api/v1/delivery/offerings/UUID/attendance/
+      23  /api/v1/delivery/offerings/UUID/forum/
+      23  /api/v1/delivery/offerings/UUID/modules/
+      22  /api/v1/delivery/offerings/UUID/announcements/
+      19  /api/v1/auth/me/
+      19  /api/v1/academics/courses/
+      19  /api/v1/academics/departments/
+      19  /api/v1/academics/faculties/
+      19  /api/v1/academics/offerings/
+      19  /api/v1/academics/programmes/
+      19  /api/v1/academics/terms/
+      19  /api/v1/assessment/grade-requests/
+      19  /api/v1/assessment/offerings/UUID/assignments/
+      19  /api/v1/assessment/offerings/UUID/grades/
+      18  /api/v1/csrf/
+      17  /api/v1/delivery/messages/contacts/
+      17  /api/v1/delivery/public/announcements/
+      17  /api/v1/privacy/notice/
+      17  /api/v1/records/reports/progress/
+      17  /api/v1/health/
+      17  /api/v1/academics/public/catalogue/
+      17  /api/v1/assessment/grades/
+      16  /api/v1/records/transcripts/public-keys/
+      15  /api/v1/academics/offerings/UUID/
+       1  /api/v1/auth/login/mfa/totp/

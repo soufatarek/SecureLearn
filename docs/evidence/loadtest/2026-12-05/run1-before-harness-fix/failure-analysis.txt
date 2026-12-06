@@ -1,0 +1,10 @@
+k6 run 1 (as shipped in WP5), 2026-12-05 18:21-18:29 UTC
+Status code histogram from the nginx access log (UA SecureLearn-k6/1.0, 112,392 requests):
+  80313 "status":200
+  19132 "status":503
+  12947 "status":429
+
+Cause of the failures:
+  503 (19,132): nginx 'limiting connections by zone perip' (limit_conn perip 50 in deploy/nginx/nginx.conf). All 500 virtual users share one source address (172.31.240.10).
+  429 (12,947): all on GET /api/v1/auth/me/ : nginx limit_req zone 'auth' (600 r/min in the load-test overlay; the path sits under /api/v1/auth/). 500 users share one address.
+Both are harness artefacts of the single source address, not server errors; thresholds were NOT loosened. Run 2 raises the two harness limits (see run2) and keeps every threshold.

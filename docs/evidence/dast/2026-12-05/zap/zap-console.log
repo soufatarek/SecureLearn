@@ -1,0 +1,78 @@
+Found Java version 17.0.21
+Available memory: 31949 MB
+Using JVM args: -Xmx7987m
+326 [main] INFO  org.parosproxy.paros.Constant - Copying default configuration to /home/zap/.ZAP/config.xml
+398 [main] INFO  org.parosproxy.paros.Constant - Creating directory /home/zap/.ZAP/session
+398 [main] INFO  org.parosproxy.paros.Constant - Creating directory /home/zap/.ZAP/dirbuster
+399 [main] INFO  org.parosproxy.paros.Constant - Creating directory /home/zap/.ZAP/fuzzers
+399 [main] INFO  org.parosproxy.paros.Constant - Creating directory /home/zap/.ZAP/plugin
+Dec 05, 2026 6:00:11 PM java.util.prefs.FileSystemPreferences$1 run
+INFO: Created user preferences directory.
+Job replacer set deleteAllRules = true
+Job replacer set description = Bearer access token
+Job replacer set matchType = req_header
+Job replacer set matchString = Authorization
+Job replacer set matchRegex = false
+Job replacer set replacementString = [redacted:f259dd8a5ba6]
+Job replacer set description = Session and refresh cookies
+Job replacer set matchType = req_header
+Job replacer set matchString = Cookie
+Job replacer set matchRegex = false
+Job replacer set replacementString = [redacted:a67c60c148db]
+Job replacer set description = CSRF token
+Job replacer set matchType = req_header
+Job replacer set matchString = X-CSRFToken
+Job replacer set matchRegex = false
+Job replacer set replacementString = [redacted:803aa1e12ae6]
+Job replacer set description = Same-origin Origin header (Django CSRF origin check)
+Job replacer set matchType = req_header
+Job replacer set matchString = Origin
+Job replacer set matchRegex = false
+Job replacer set replacementString = https://localhost:8443
+Job replacer set description = Host header the Django allow-list accepts
+Job replacer set matchType = req_header
+Job replacer set matchString = Host
+Job replacer set matchRegex = false
+Job replacer set replacementString = localhost:8443
+Job replacer set description = Device binding pins the browser family
+Job replacer set matchType = req_header
+Job replacer set matchString = User-Agent
+Job replacer set matchRegex = false
+Job replacer set replacementString = SecureLearn-DAST/1.0
+Job openapi set apiFile = /zap/wrk/openapi.yaml
+Job openapi set targetUrl = https://nginx:8443
+Job openapi set context = securelearn-api
+Job passiveScan-wait set maxDuration = 5
+Job activeScan set context = securelearn-api
+Job activeScan set policy = Default Policy
+Job activeScan set maxRuleDurationInMins = 5
+Job activeScan set maxScanDurationInMins = 60
+Job passiveScan-wait set maxDuration = 5
+Job report set template = traditional-html
+Job report set reportDir = /zap/wrk/out
+Job report set reportFile = zap-report
+Job report set reportTitle = SecureLearn authenticated active scan
+Job report set template = traditional-json
+Job report set reportDir = /zap/wrk/out
+Job report set reportFile = zap-report
+Job report set reportTitle = SecureLearn authenticated active scan
+Job replacer set deleteAllRules = true
+Job replacer started
+Existing Replace rules deleted
+Job replacer finished, time taken: 00:00:00
+Job openapi started
+Job openapi added 152 URLs
+Job openapi finished, time taken: 00:00:09
+Job passiveScan-wait started
+Job passiveScan-wait finished, time taken: 00:00:02
+Job activeScan started
+Job activeScan finished, time taken: 00:14:51
+Job passiveScan-wait started
+Job passiveScan-wait finished, time taken: 00:00:00
+Job report started
+Job report generated report /zap/wrk/out/zap-report.html
+Job report finished, time taken: 00:00:02
+Job report started
+Job report generated report /zap/wrk/out/zap-report.json
+Job report finished, time taken: 00:00:00
+Automation plan succeeded!

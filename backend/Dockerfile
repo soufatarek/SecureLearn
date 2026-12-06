@@ -29,8 +29,9 @@ COPY --from=build /opt/venv /opt/venv
 WORKDIR /app
 COPY . .
 # Code is owned by root and read-only for the app user.
+# Coursework upload storage (WP2): a named volume mounted here inherits this ownership on first use.
+RUN mkdir -p /var/lib/securelearn/uploads  && chown 10001:10001 /var/lib/securelearn/uploads  && chmod 700 /var/lib/securelearn/uploads
 USER 10001:10001
 EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-  CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/', timeout=3).status == 200 else 1)"]
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=60s --start-interval=2s CMD ["python", "/app/healthcheck.py"]
 CMD ["gunicorn", "config.wsgi:application", "-c", "gunicorn.conf.py"]

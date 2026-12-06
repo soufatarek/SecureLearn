@@ -21,6 +21,12 @@ export const totpSchema = z.object({
 })
 export type TotpValues = z.infer<typeof totpSchema>
 
+/** A recovery code is shown as XXXX-XXXX-XXXX-XXXX; the server normalises case, spaces and dashes. */
+export const recoverySchema = z.object({
+  code: z.string().trim().min(1, 'Enter a recovery code.').max(64, 'That is too long for a recovery code.'),
+})
+export type RecoveryValues = z.infer<typeof recoverySchema>
+
 export const forgotSchema = z.object({
   email: z.string().trim().min(1, 'Enter your email.').email('Enter a valid email.').max(254),
 })

@@ -2,8 +2,8 @@
 
 Source of truth for requirements: `docs/milestone1-design.txt`. This spec turns that design into
 an implementable plan, records every decision or deviation, and splits the remaining work into
-independent work packages (section 11). Builders follow this file; when it is silent, the design
-document wins; when both are silent, ask (report `ESCALATE:`), do not guess.
+independent work packages (section 11). Implementers follow this file; when it is silent, the design
+document wins; when both are silent, stop and raise the question; do not guess.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -19,7 +19,7 @@ document wins; when both are silent, ask (report `ESCALATE:`), do not guess.
 | HTML sanitiser + sanitised model field | done |
 | Postgres RLS (submissions, quiz_attempts, messages) + GUC middleware | done |
 | Insert-only triggers (audit_logs, grade_history), DB roles and grants | done |
-| Session registry, 30 min idle / 12 h absolute timeouts, revocation | done |
+| Session registry, 15 min idle / 8 h absolute timeouts, revocation | done |
 | JSON logging with redaction, request IDs, generic errors | done |
 | Docker: postgres 16, redis 7, migrate, backend (gunicorn), worker (celery), nginx | done |
 | React 18 + TS + Vite + Tailwind v4 shell, API client, auth context, guards | done |
@@ -31,13 +31,13 @@ How to run everything is in section 12.
 
 ## 1. Decisions and deviations from Milestone 1
 
-Each item is deliberate. Do not "fix" these back without an architect decision.
+Each item is deliberate. Do not "fix" these back without a design decision.
 
 | # | Decision | Why |
 |---|---|---|
 | D1 | **Django 5.2.x LTS** (not 6.x), DRF 3.16, Python 3.12 in Docker. | Design says Django 5; 5.2 is the LTS with security support to 2028. |
 | D2 | **No django-allauth / django-otp.** TOTP via `pyotp`, passkeys via `webauthn` (py_webauthn), both against our own `mfa_factors` table. | allauth and django-otp bring their own tables that duplicate `mfa_factors`, `sessions` and `password_resets`; the design's schema is authoritative. Both libraries are audited implementations, so there is still no custom crypto. Entra ID SSO stays optional/out of scope. |
-| D3 | **Session model**: Django cookie session (cache backend, Redis in prod). The `sessions` table is the server-side registry; `refresh_token_hash` = SHA-256 of the Django session key. | Design asks for cookie sessions with no token in the browser. The registry gives "see and end your sessions" and revocation even though session data lives in Redis. "Refresh token rotation" maps to session-key rotation on login and privilege change. |
+| D3 | **Session model**: Django cookie session (cache backend, Redis in prod). The `sessions` table is the server-side registry; `session_key_hash` (renamed from `refresh_token_hash` in WP3) = SHA-256 of the Django session key. | Design asks for cookie sessions with no token in the browser. The registry gives "see and end your sessions" and revocation even though session data lives in Redis. Session-key rotation on login and privilege change stays. **Superseded in part by D32 (WP3):** refresh-token rotation is now a real rotating refresh cookie, not session-key rotation. |
 | D4 | `user_roles.scope_type = COURSE` → `scope_id` is a **course_offerings.id** (one course in one term/section). | Grants for TAs expire at end of term; an offering is the unit instructors teach. |
 | D5 | Authorisation comes **only** from `user_roles`. `enrolments.role_in_course = INSTRUCTOR` is a roster mirror created together with the COURSE grant by the instructor-assignment service. | One source of truth for privileges. |
 | D6 | Students hold one STUDENT grant at UNIVERSITY scope; their reach is narrowed by the `_own` / `_enrolled` permission suffixes (section 5). Alumni keep the grant; with no ACTIVE enrolments they are read-only by construction. | Matches "own records only; read-only after graduation". |
@@ -61,6 +61,25 @@ Each item is deliberate. Do not "fix" these back without an architect decision.
 | D24 | **One third-party script: Cloudflare Turnstile.** This deviates from the Milestone 1 design statement that production builds ship no third-party scripts; the same design requires a Turnstile CAPTCHA after 3 failed logins. `api.js` is not in the bundle: `features/auth/turnstile.ts` loads it from `https://challenges.cloudflare.com` only after the server answers `captcha_required`, and the CSP admits that origin in `script-src` and `frame-src` only. **Accepted risk:** the script runs in the first-party page that holds the password field, stays loaded until a full page reload, and cannot carry SRI because Cloudflare redirects it to a changing versioned build. | Production traffic already passes through Cloudflare (TLS, WAF, Tunnel), so no new party is trusted. The widget is not the control: the server verdict is (`success` exactly true and an expected hostname, D18). |
 | D25 | **No staff permission on an offering you study in** (all roles, all scopes): a user with an ACTIVE STUDENT enrolment in an offering holds no staff permission on that offering, even through a DEPARTMENT, FACULTY or UNIVERSITY grant (instructor-coordinator, HoD, dean, registrar, auditor, sysadmin alike). A *staff permission* is any code the STUDENT role does not hold in `catalogue.py` (so every `_own`/`_enrolled` code and `message.send` are unaffected). Enforced centrally in `rbac.services`: `matching_roles` returns no roles when the target's offering is one the user studies in, and `scope_q` ANDs `NOT offering IN (studied offerings)` onto every staff code's Q for models with an offering path (rows with a NULL offering, e.g. public announcements, are not excluded). Reads 404 like any out-of-scope row; the user keeps the student view (own attendance, published modules, own appeals). Staff writes that miss only because of this rule answer 403 `sod_violation`, audited with the action name (`rbac.services.blocked_by_student_rule`). The studied-offering ids are cached on the user per request. | Cross-package review: D20 only stopped actions on one's *own* record; a DEPARTMENT-scope instructor enrolled in a department offering could still read classmates' attendance, appeals and unpublished content, mark classmates, request corrections to their grades and moderate their posts. Blocking it in the two RBAC decision points covers every present and future endpoint instead of per-view guards. **Known effect:** a registrar who studies in an offering does not see that offering in transcripts/certificates they generate for others; another registrar must. |
 | D26 | **The password alone never binds a second factor** (audit finding 2026-11-28, "staff first-factor TOFU"; tightened after the independent review). A session that has not passed a second factor (any account, students included) must send `enrolment_code` to `mfa/totp/confirm/` or `mfa/webauthn/register/verify/`. The requirement is **bound to the session**, not to account state: the server-side session flag `_sl_mfa_verified` is cleared by every login (`finish_login`) and set only by a successful MFA sign-in (`_MfaLoginView.succeeded`) or by binding a factor in that session (`_mfa_changed(bound=True)`). An account-state rule ("staff with no factor now") let a request queued on the user row lock behind the owner's enrolment see a factor and skip the code. Also, every step-up (`_reauth_failure`) re-reads the caller's `sessions` row once the row lock is held and answers 401 `not_authenticated` (audited DENIED) if it was revoked or expired meanwhile. The code: `POST mfa/enrolment-code/` (SELF, enrolment, throttle `auth`; 409 when the session is already verified) has the Celery task `accounts.send_mfa_enrolment_email` mint and e-mail it to the account address. `secrets.token_urlsafe(18)` (144 bits); only its SHA-256 is kept, in the cache (Redis) under the user id, TTL 15 min; at most one mail per account per minute and five per hour; a new code replaces the old one; constant-time comparison; burnt with the atomic `cache.delete` inside the transaction that creates the factor (a lost race rolls the factor back). If the mail cannot be sent, the code and its rate-limit marks are withdrawn before the task re-raises, so the autoretry mints and sends a new one. A missing or wrong code answers 400 `enrolment_code` and audits the enrol action DENIED; it neither spends the TOTP step or WebAuthn challenge nor counts toward lockout. Audit: `mfa.enrolment_code.request|issued|consumed`, then the usual `mfa.*.enrol` and `mfa_changed` e-mail. Independent of `MFA_REQUIRED_FOR_STAFF`. **One-time prompt:** sessions that predate this change, or that signed in without a factor (e.g. a student later promoted), are unverified, so they need one code to add a factor even if the account already has one; the SPA shows the code field when there is no factor yet or when the server asks for it, and hides it on 409. Code: `apps/accounts/services/enrolment.py`. | Before this, whoever first signed in with the password of an account without a factor (phished, reused, guessed) could enrol their own authenticator and keep the account, because sign-in then required the attacker's factor (trust on first use). Covering every account closes the student-then-promoted gap (a student's attacker-bound factor would otherwise survive promotion to staff). The code is out of band and mailed to the owner, so the mail also warns them that someone has their password. Mail is already the root of trust for onboarding and password reset, so no new party is trusted and the schema does not change. **Residual:** someone who controls the mailbox can still reset the password and enrol; an admin-issued code delivered in person would close that gap but needs a console bootstrap for the first SYSADMIN. |
+| D27 | **Referrer-Policy: no-referrer** on every response (Django `SECURE_REFERRER_POLICY` and nginx). The SPA's API client sets `referrerPolicy: 'strict-origin'` **per fetch** for its own same-origin `/api/v1` calls. | M05-04. On HTTPS, Django's CSRF check needs `Origin` or `Referer`. Per the Fetch spec, `Origin` can be serialised as `null` when the document policy is `no-referrer`, and Django then rejects (`null` is not a trusted origin). Accepting `Origin: null` would also accept sandboxed or `data:` origins, so that is refused. The per-request override only affects first-party requests, sends at most our own origin, and leaks nothing cross-site. `VideoEmbed` already overrides per element for YouTube/Vimeo (they refuse embeds without a referrer). |
+| D28 | **Argon2id m=64 MiB (65536 KiB), t=3, p=4** via `apps.accounts.hashers.SecureLearnArgon2PasswordHasher` (subclass, same `algorithm = "argon2"`). It replaces Django's Argon2 hasher as the first entry. Existing hashes (Django default m=100 MiB, t=2, p=8) are upgraded on the next successful password check through Django's `must_update`. | M01-05 asks for at least 64 MiB and 3 iterations. 64 MiB x 3 costs about the same as the old 100 MiB x 2, so login latency does not change. |
+| D29 | **15 min sliding idle, 8 h absolute** (`SESSION_COOKIE_AGE = 900`, `SESSION_ABSOLUTE_TIMEOUT_SECONDS = 28800`). | M06-06. |
+| D30 | **Attempt limiter with exponential backoff** (`apps/accounts/services/attempts.py`) on login, refresh and password reset. It keys on the client IP and on the SHA-256 of the normalised e-mail (unknown e-mails are keyed the same way, so nothing can be enumerated). It returns 429 `rate_limited` with `Retry-After`. It never sleeps server-side. **Amendment (WP1 review, 2026-12-05):** the SRS wording "5 failures per IP and per account" is enforced as **5 per IP+account pair and 5 per account (both with backoff)**, plus an **IP-only counter that is threshold-only (no backoff) at 50 per window** (`LOGIN_IP_FAILURE_THRESHOLD`, `RESET_IP_REQUESTS_PER_WINDOW`, configurable). Deviation from the SRS literal "5 per IP": a hard 5-per-IP limit lets one attacker behind a campus NAT lock every student out of sign-in. IPs are normalised before keying (IPv4 as-is, IPv6 to its /64, `apps/core/net.py`). The limiter is atomic: `attempts.reserve` counts the attempt with `cache.incr` before credentials are checked and decides from the returned count; success resets the account and pair keys and only releases (never clears) the IP-only key; a valid password-reset confirm also resets the owner's account and pair keys; a CAPTCHA refusal, a malformed MFA body, a weak new password on reset confirm and the password stage of an MFA login are not counted. When the client IP is unknown the IP keys are skipped and an error is logged. **Refresh keys (WP3):** `POST refresh/` keys failures on the session family (5, backoff), the IP+family pair (5, backoff) and the IP alone (`REFRESH_IP_FAILURE_THRESHOLD`, 50, threshold-only), with the same `network_prefix` IP normalisation. Settings: `REFRESH_FAILURE_THRESHOLD = 5`, `REFRESH_IP_FAILURE_THRESHOLD = 50`. Only an invalid, reused, mis-bound or inactive refresh cookie counts; a missing cookie or session (`no_session`), a benign retry and a drift answer do not. | M08-02: at most 5 failures per 15 min per IP and per account, with backoff. Server-side sleeping would tie up gunicorn workers (DoS).  |
+| D31 | **Strict input everywhere.** (a) Every serializer rejects keys that are not writable fields (`apps.core.serializers.StrictFieldsMixin`). (b) A middleware rejects query parameters a view does not declare, and repeated parameters. (c) Every path variable uses a typed converter (`uuid` or an enum regex). | M05-02, constraint 3. |
+| D32 | **Session-bound EdDSA access JWT plus a rotating refresh cookie.** This supersedes D3's "refresh rotation = session-key rotation". An authenticated API request needs **both** the existing server-side session cookie **and** `Authorization: Bearer <JWT>`, and they must name the same user and registry row (`sid`). The refresh token lives only in the `__Host-refresh_token` cookie (`sl_refresh` in dev), rotates on every `POST /auth/refresh/`, and a replayed one revokes the whole family (the `sessions` row). Revocation adds every live `jti` to a cache (Redis) deny-list. The JWT carries **no roles or permissions**: authorisation stays server-side per request. Implementation: `services/tokens.py` (PyJWT, Ed25519, `kid` = RFC 7638 thumbprint, header exactly `alg/typ/kid`, `typ: at+jwt`), `core/authentication.SessionBoundJWTAuthentication`, `RefreshView`. `POST refresh/` uses `CsrfOnlySessionAuthentication` (CSRF enforced, any `Authorization` header ignored) so a stale bearer cannot block a refresh. **Reuse grace window (WP3 review):** `REFRESH_REUSE_GRACE_SECONDS = 30`. A rotated token presented again is a benign lost-response retry, not reuse, only if ALL hold: it was rotated within the grace window; its direct successor (generation + 1) exists and is unused (checked under `select_for_update`); the request's Django session is the family's own (`sid`); the family is active; and the device binding is intact. The server then marks the successor used, deny-lists its access `jti`, issues generation `max + 1` and answers 200, and the family stays live. Anything else (older than the window, successor already used so the token is two generations old, another session, revoked family) revokes the family as `REFRESH_REUSE`. Deny-list writes happen in `transaction.on_commit` with one `cache.set_many`; a cache failure is logged, never raised (the registry check still refuses the tokens). Anonymous token rejections are audited at most once per network prefix and code per minute (every one is still in the security log). `POST logout/` accepts the session cookie plus CSRF without a bearer, so a user with an expired token can still sign out. | M06-03/04/06 with the least code churn. The Django session keeps holding pre-auth and MFA state (D26) and drives the RLS GUC, so none of that code moves. A stolen access token is useless without the HttpOnly session cookie, and the cookies are useless without the in-memory token. CSRF protection stays exactly as it is. |
+| D33 | **Device binding = invalidation on drift.** `device_hash = HMAC-SHA256(SECRET_KEY-derived, ua_family + "\|" + network_prefix)`, where the prefix is IPv4 /24 or IPv6 /56 (`apps.core.net.network_prefix`). It is checked on every authenticated request (`SessionPolicyMiddleware`) and on refresh. On mismatch the session is revoked (`DEVICE_DRIFT`) and the API answers 401 `session_drift`. No step-up flow. Prefixes are only compared within one address family: a switch between IPv4 and IPv6 with the same browser family is not drift (the binding is re-based on the new family, so drift inside it is detected from then on); a browser-family change is drift in any case. | M06-05 allows step-up **or** invalidation. Invalidation is smaller and fails safe. Known cost: users who change networks mid-session (mobile, VPN, iCloud Private Relay) must sign in again. |
+| D34 | **Coursework files.** Stored as a UUIDv4 name with no extension in a Docker volume outside any web root. Validated by extension allowlist, declared MIME, magic bytes and structure checks. Scanned asynchronously by clamd (INSTREAM). **Fail closed:** a file can be downloaded (by anyone, the owner included) only when `CLEAN`. If clamd is unavailable the file stays `PENDING`. A detection moves the file to quarantine. Postgres RLS on `submission_files` mirrors `submissions`. | M02-01..04. |
+| D35 | **Grade versioning.** `grades.version` increments on every write. `GET grades/{id}/` returns `ETag: "<version>"`. `PATCH grades/{id}/` **requires** `If-Match: "<version>"`: missing or `*` gives 428 `precondition_required`; a weak tag, a malformed tag or a stale version gives 412 `precondition_failed`. The version is compared inside the row lock (`edit_draft`), so two writers holding the same version cannot both succeed. | M03-04. An explicit integer is easier to test and to explain than a timestamp hash. |
+| D36 | **Signed transcripts.** A dedicated Ed25519 key (`TRANSCRIPT_SIGNING_KEY`, never the JWT key; prod refuses a key whose public half equals the JWT key's) signs a canonical JSON payload. The issued payload, its hash and its signature are stored in `issued_transcripts`. A public `POST records/transcripts/verify/` takes `{transcript_id, sha256}` (the PDF's QR code carries both in a URL fragment); `GET records/transcripts/public-keys/` publishes the transcript public key. Only the backend mounts the key: the worker and migrate job run with `REQUIRE_TRANSCRIPT_SIGNING_KEY=false` (prod still refuses them a key equal to the JWT key). Retired transcript public keys live in `TRANSCRIPT_PREVIOUS_PUBLIC_KEYS` (rotation and revocation by kid: `docs/ops/key-rotation.md`); a Postgres trigger lets `issued_transcripts` change only by `revoked_at` NULL to a timestamp and refuses DELETE. Erasure revokes a student's issued transcripts (verification then answers `valid: false`) and keeps the signed payload under the academic-record retention basis. | M04-02. Key separation. The UUIDv4 id is unguessable, so verification discloses nothing to anyone who does not already hold the PDF. |
+| D37 | **Recovery codes.** 10 codes of 80 random bits (16 Crockford base32 chars shown as `XXXX-XXXX-XXXX-XXXX`), hashed with a lighter Argon2id profile (m=19 MiB, t=2, p=1; `RecoveryCodeHasher`), single use (row lock), shown once. Using one counts as a second factor (marks the session MFA-verified, D26). Removing the last factor, or erasure, deletes the codes. | M01-06. NIST SP 800-63B: look-up secrets under 112 bits must be stored with a password hash. The lighter profile keeps generating 10 codes under about 0.3 s. |
+| D38 | **CISO dashboard** (`GET audit/dashboard/`) uses the existing `audit.view` permission (AUDITOR, SYSADMIN), so the catalogue does not change. Backup status comes from audit rows written by a `SERVICE:backup` actor through `manage.py record_backup_event`, called by the host backup scripts; the newest row (by timestamp) per kind decides OK / STALE / FAILED / UNKNOWN. | M10-02, SERVICE_ACCOUNT actor. Tamper-evident, and adds no new storage. |
+| D39 | **Demo tooling gate.** `DEMO_TOOLS_ENABLED` is True only in `dev.py`, `test.py` and the new `demo.py`, and is hard-coded False in `prod.py`. `demo.py` = prod settings + the flag, and refuses to load unless `FRONTEND_ORIGIN`'s host is `localhost` or `127.0.0.1`. Demo commands check the flag **and** the host again. | Constraint 4 (deterministic seed) without a password-less backdoor on a real deployment. The local Docker stack runs prod settings, so a separate module is needed. |
+| D40 | **OpenAPI is generated offline** (drf-spectacular in requirements-dev only, `config/settings/schema.py`). No schema URL is served in any environment. | Constraint 4 without publishing an attack map. |
+| D41 | **DAST-only setting:** under `demo.py` only, `DEMO_JWT_ACCESS_TTL_SECONDS` (up to 3600) replaces the access-token TTL so one ZAP active scan stays authenticated. `prod.py` never reads it and caps `JWT_ACCESS_TTL_SECONDS` at 900. | ZAP cannot run the refresh rotation itself. Recorded as a test-environment deviation in the evidence. |
+| D42 | **Internal transport: TLS on every internal hop where we control both ends (TLS 1.3 enforced for gunicorn and Redis, verify-full for Postgres), plus mTLS on the gateway-to-API hop.** A new private **SecureLearn Internal Service CA** (ECDSA P-384, 5 years, `pathlen:0`) lives in `secrets/tls/internal/`. It is separate from the Postgres CA, which stays unchanged. Leaf certificates are ECDSA P-256, valid 397 days. (a) **nginx to gunicorn: mTLS, TLS 1.3 only.** gunicorn uses `cert_reqs = CERT_REQUIRED` with the internal CA, and nginx verifies the name `backend` (`proxy_ssl_verify on`). Only two certificates carry `clientAuth`: `nginx-client` (clientAuth only) and `backend` (serverAuth plus clientAuth, needed only for its own healthcheck call over loopback). The redis and minio certificates are serverAuth only, and OpenSSL refuses them as client certificates (EKU purpose check). (b) **backend, worker and migrate to Redis: TLS 1.3**, verified against the CA and the hostname, with `requirepass` kept. The plaintext port is off (`--port 0`), and Redis runs as uid 999 instead of root. (c) **Postgres: unchanged** (`verify-full`, SCRAM, its own CA; the server accepts TLS 1.2 or later and the current client library negotiates TLS 1.3, which `check-internal-tls.sh` T10 confirms). `prod.py` now refuses any other `DB_SSLMODE`. (d) Existing verified hops stay as they are: Cloudflare edge to cloudflared (outbound tunnel, authenticated by the tunnel credential), cloudflared to WAF (Origin CA cert verified by the tunnel), WAF to nginx (`PROXY_SSL_VERIFY on` against the Origin CA root, `prod.yml`). (e) The backup host's `mc` to MinIO (WP7c) uses TLS with the internal CA plus an access key. **Deviations (documented, not fixed):** worker to clamd stays plain TCP because clamd has no TLS. It runs on the `internal` `scan` network, whose only members are the worker and clamd. backend/worker to Mailpit is plain SMTP, from the temporary local mail catcher overlay (R19, `mailcatcher.yml`). Production mail uses `EMAIL_USE_TLS=true`, and the overlay must be removed before real mail is sent. Loki, Promtail and Vault Agent are not deployed (D14). | M07-01 asks for TLS on internal service-to-service links. M08-03 and constraint 5.1 ask that the internet-facing tier reaches the PII tier only through mTLS and validated JWTs. Here the only "cloud frontend" is Cloudflare's edge, which reaches the origin only through the outbound tunnel. Inside the origin, the gateway tier (WAF plus nginx, the only internet-reachable containers) holds no DB credential, has no route to `data`, and reaches the API only over mTLS. The API still validates the JWT and session (D32). IPsec was rejected because there is no second site. Client certificates for Redis were rejected: the password plus server-authenticated TLS already gives confidentiality, integrity and server identity, and three more client certificates would add rotation work but no new property on an `internal` network. Costs: TLS handshake CPU (kept low by one cached `SSLContext` per gunicorn worker, upstream keepalive and session reuse); one Redis restart at cutover signs everyone out once; certificates expire after 397 days (`gen-internal-certs.sh --check` goes into the monthly ops check). **Status after WP7a:** M07-01 Met with deviation (clamd, Mailpit); M08-03 Met with deviation (Cloudflare Tunnel instead of IPsec or mTLS at the edge, with mTLS from gateway to API); 5.1 Met. |
+| D43 | **M07-02: free text about a student's grade is column-encrypted; numeric scores stay plaintext.** `grade_change_requests.reason/decision_note` and `grade_history.reason` are `EncryptedTextField` (`*_enc` BYTEA, AES-256-GCM, AAD `table.column|pk`, existing rotation; `grade_history` rotation must run as the table owner through the `migrate` service). Rule **R-ENCRYPT-FREETEXT**: any future free-text field about a student's conduct, health, circumstances or a grade decision must be an `EncryptedTextField`. Numeric scores stay `NUMERIC` (SQL aggregates and CHECKs); RLS on `grades` is not claimed (residual risk 13). **Backups:** the migration rewrites both tables (`CLUSTER`) so the dropped plaintext columns are physically gone from the live database, but WAL archives and base backups taken before the rewrite still hold the plaintext; they age out with the 35-day backup retention (key-rotation and backup-restore procedures unchanged). | Free text can hold special-category data and is never aggregated; scores are. |
+| D44 | **M09-01 tiered storage and M09-02 WORM backups through an on-prem MinIO object tier.** Hot: PostgreSQL `pgdata` and `uploads` on the local array. Warm: MinIO (S3-compatible, Chainguard image pinned by digest, single node) on the new `internal` `storage` network only (no published port, console off, TLS with the internal CA). Bucket `securelearn-backups` is created `--with-lock` with default **Object Lock COMPLIANCE 30 days**, lifecycle expiry at 35 days and a 20 GiB default quota (`WARM_QUOTA`, at most 25% of free disk); it receives each nightly GPG dump, globals and uploads tar and each weekly base backup (with `.sha256` and `.sig`). Cold: rotated offline drive and off-site rsync. Cloud/static: lecture video is embedded from YouTube or Vimeo, SPA assets are `immutable` at Cloudflare's edge. Credentials are Docker secrets; the root credential is mounted only into `minio` and `minio-init`, and the backup scripts use the least-privilege user `securelearn-backup-writer` (PutObject, GetObject, ListBucket on that bucket; no delete, retention change or admin). `mc-transfer.sh` also requires each uploaded object to be locked for at least 29 more days, so a root user who shortens the bucket default is noticed at once. **Deviations:** (1) the object tier is private on-prem storage, not public cloud (M07-03: every backup holds PII); (2) WORM is enforced by the MinIO API on the same host, so host root can delete the volume or change the clock and the offline drive stays the last line (production: a separate storage node); (3) WAL is not copied to the warm tier, so the immutable copy has RPO 24 h. Upstream MinIO no longer publishes community images, so the digest is re-pinned monthly (residual risk 17). | In COMPLIANCE mode no credential, root included, can shorten the retention or delete a locked version, so a stolen app, backup or MinIO credential cannot destroy recent backups. Evidence: `docs/evidence/2026-12-05-minio-object-lock.md`. |
+| D45 | **M06-07 DPoP and M07-05 per-user crypto-erasure stay out (P3), and a restore replays erasures.** DPoP would need a non-extractable WebCrypto key in the SPA, a proof on every request and server-side proof validation: high regression risk; covered meanwhile by the cookie-bound session (D32), device binding (D33), a 15-minute TTL, refresh rotation with reuse detection and the jti deny-list. Crypto-erasure would need per-student DEKs and a per-student backup format, which conflicts with whole-database `pg_dump` and the immutable tier; covered by anonymising the live row, by encrypted backups that expire after 35 days (lock 30 days), and by the mandatory **erasure replay** after any restore (`docs/ops/backup-restore.md`). | Residual risks are bounded by existing controls and stated in the RTM. |
 
 ---------------------------------------------------------------------------------------------------
 
@@ -72,14 +91,15 @@ securelearn/
 ├── .env.example                  # non-secret overrides only
 ├── secrets/                      # git-ignored; generated by deploy/scripts/init-secrets.sh
 ├── deploy/
-│   ├── nginx/{Dockerfile,nginx.conf,security-headers.conf,spa-csp.conf,proxy-api.conf}
+│   ├── nginx/{Dockerfile,nginx.conf,rate-limits.conf,security-headers.conf,spa-csp.conf,proxy-api.conf}
 │   ├── postgres/init/01-roles.sh # lms_migrate / lms_app / lms_readonly / lms_audit
 │   └── scripts/init-secrets.sh
-├── docs/{milestone1-design.txt, SPEC.md}
+├── docs/{milestone1-design.txt, SPEC.md, SRS_CONFORMANCE_SPEC.md, api/, ops/, evidence/}
+├── loadtest/                     # k6 exam-peak script and README (WP5)
 ├── backend/
 │   ├── manage.py  pyproject.toml  requirements.txt  requirements-dev.txt
 │   ├── Dockerfile  gunicorn.conf.py  conftest.py
-│   ├── config/{settings/{base,dev,prod,test}.py, urls.py, celery.py, wsgi.py, asgi.py}
+│   ├── config/{settings/{base,dev,prod,test,demo,schema}.py, urls.py, celery.py, wsgi.py, asgi.py}
 │   └── apps/
 │       ├── core/            # shared security foundation (FROZEN)
 │       ├── accounts/        # identity tables; WP1 adds the auth API
@@ -110,12 +130,14 @@ securelearn/
 ## 3. Runtime architecture
 
 Request path: Browser → (prod: Cloudflare WAF → Tunnel) → **nginx** (TLS, headers, CSP, rate limits,
-1 MB cap, SPA static files) → **gunicorn/Django** → PostgreSQL 16 / Redis 7. Celery worker for
-email, exports and similarity checks.
+1 MB cap except the 11 MB coursework upload route, SPA static files) → **gunicorn/Django** → PostgreSQL 16 / Redis 7. Celery worker for
+email, exports, similarity checks and antivirus scans of coursework files (ClamAV, D34).
 
 Docker networks: `edge` (published, nginx only), `app` (internal: nginx↔backend), `data`
 (internal, no internet route: backend/worker/migrate↔postgres/redis), `egress` (backend/worker
-outbound for HIBP, SMTP, Turnstile; restrict with a host egress allow-list, WP7). No DB/Redis port
+outbound for HIBP, SMTP, Turnstile; restrict with a host egress allow-list, WP7), `scan` (internal: worker↔clamd
+only, the backend does not join; clamd has no internet route), `clamav_updates` (outbound for the freshclam container only), `storage` (internal: the optional MinIO warm tier, `minio`, `minio-init` and `mc-backup` only, D44). The `uploads` volume
+(coursework files, outside any web root) is mounted in backend and worker only. No DB/Redis port
 is published. Containers are non-root, `read_only`, `cap_drop: ALL`, `no-new-privileges`.
 
 Database roles (created by `deploy/postgres/init/01-roles.sh`):
@@ -128,16 +150,17 @@ Database roles (created by `deploy/postgres/init/01-roles.sh`):
 | `lms_readonly` | reporting/QA | SELECT |
 | `lms_audit` | auditors' tooling | SELECT on `audit_logs` |
 
-Django middleware order (`config/settings/base.py`) — do not reorder:
+Django middleware order (`config/settings/base.py`); do not reorder:
 
-1. `core.RequestIDMiddleware` – request ID (reuses nginx `X-Request-ID` if well-formed), client IP
-2. `core.BodySizeLimitMiddleware` – 413 above 1 MB
-3. `audit.services.AuditFlushMiddleware` – writes buffered DENIED/ERROR audit rows after the view transaction
+1. `core.RequestIDMiddleware`: request ID (reuses nginx `X-Request-ID` if well-formed), client IP
+2. `core.BodySizeLimitMiddleware`: 413 above 1 MB (above `UPLOAD_MAX_REQUEST_BODY_BYTES`, 10 MiB + 256 KiB, for `POST` to the coursework upload route)
+3. `audit.services.AuditFlushMiddleware`: writes buffered DENIED/ERROR audit rows after the view transaction
 4. Django `SecurityMiddleware`, `csp.CSPMiddleware`, `core.SecurityHeadersMiddleware` (Permissions-Policy, `Cache-Control: no-store` on /api)
 5. Sessions, Common, CSRF, Authentication
-6. `accounts.SessionPolicyMiddleware` – rejects sessions not in the registry, revoked, expired, older than 12 h, or of non-ACTIVE users
-7. `core.DatabaseUserContextMiddleware` – sets log context and the RLS GUC; clears it afterwards
-8. Clickjacking
+6. `accounts.SessionPolicyMiddleware`: rejects sessions not in the registry, revoked, expired, older than 8 h, or of non-ACTIVE users
+7. `core.QueryParamAllowlistMiddleware`: 400 for undeclared or repeated query parameters on `/api/` (D31)
+8. `core.DatabaseUserContextMiddleware`: sets log context and the RLS GUC; clears it afterwards
+9. Clickjacking
 
 ---------------------------------------------------------------------------------------------------
 
@@ -147,17 +170,22 @@ Django middleware order (`config/settings/base.py`) — do not reorder:
 |---|---|
 | Argon2id, ≥12 chars, common/numeric/similarity, HIBP, max 256 | `settings.PASSWORD_HASHERS`, `AUTH_PASSWORD_VALIDATORS`, `apps/accounts/validators.py` |
 | Cookies HttpOnly, Secure, SameSite=Strict, `__Host-` prefix | `settings/base.py`, `settings/prod.py` |
-| CSRF on every write incl. anonymous (login CSRF) | `apps/core/authentication.py` (`StrictSessionAuthentication`) |
-| 30 min idle, 12 h absolute, revocation, new session ID per login | `SESSION_COOKIE_AGE`, `SessionPolicyMiddleware`, `services/sessions.start_session` |
+| CSRF on every write incl. anonymous (login CSRF) | `apps/core/authentication.py` (`SessionBoundJWTAuthentication`, `CsrfFailed`) |
+| 15 min idle, 8 h absolute, revocation, new session ID per login | `SESSION_COOKIE_AGE`, `SessionPolicyMiddleware`, `services/sessions.start_session` |
 | Deny by default, scoped RBAC, object-level checks | `apps/rbac/{services,permissions}.py` |
 | Staff must use MFA | `ScopedPermission` (always) and `IsActiveUser` (except views marked `mfa_enrolment_allowed`, see 8.1) raise `mfa_required` (setting `MFA_REQUIRED_FOR_STAFF`) |
 | SoD: grader ≠ approver; no self-grant; no action on own record (D20) | DB CHECKs `grades_approver_not_grader`, `user_roles_granted_by_not_self`; `rbac.services.grant_role`; `assessment.services.grading.forbid_own_record` |
 | AES-256-GCM column encryption, key rotation | `apps/core/crypto.py`, `apps/core/fields.py` |
 | HTML sanitised on write; DOMPurify on render; no `dangerouslySetInnerHTML` | `apps/core/sanitiser.py`, `SanitisedHTMLField`, `frontend/src/components/SafeHtml.tsx`, `eslint.config.js` |
-| RLS on submissions, quiz_attempts, messages | `apps/core/migrations/0001_postgres_security.py`, `apps/core/db.py` |
+| RLS on submissions, submission_files, quiz_attempts, messages | `apps/core/migrations/0001_postgres_security.py`, `apps/core/db.py` |
 | Insert-only, SHA-256 hash-chained audit log; signed head anchors (D22) | `apps/audit/{models,services}.py`, trigger in core migration, `anchor_audit_chain` |
 | Insert-only grade_history | `InsertOnlyModelMixin` + trigger |
-| JSON-only API, 1 MB cap, 100 req/min/user | DRF settings, `BodySizeLimitMiddleware`, nginx `client_max_body_size` |
+| Optimistic concurrency on grade edits: ETag / `If-Match` (D35) | `Grade.version`, `assessment.views.GradeDetail`, `services/grading.edit_draft` |
+| MFA recovery codes: Argon2id-hashed, single use, shown once (D37) | `apps/accounts/services/recovery.py`, `RecoveryCodeHasher` |
+| Ed25519-signed transcripts with a public verifier (D36) | `apps/records/{signing,pdf}.py`, `IssuedTranscript`, `TRANSCRIPT_SIGNING_KEY` |
+| CISO dashboard and backup-event audit rows (D38) | `apps/audit/dashboard.py`, `record_backup_event`, `deploy/backup/*.sh` |
+| JSON-only API, 1 MB cap, 100 req/min/user; multipart only on the coursework upload route (10 MB files) | DRF settings, `BodySizeLimitMiddleware`, nginx `client_max_body_size` (regex location), WAF rule 10005 |
+| Coursework files: allowlist, magic bytes, sandboxed storage, ClamAV quarantine, fail closed (D34) | `apps/assessment/services/{uploads,av}.py`, `apps/assessment/tasks.py`, `SubmissionFile` RLS (assessment migration 0003) |
 | Login CAPTCHA after 3 failures, fail-closed config, hostname-bound tokens (D18) | `TURNSTILE_ENABLED` and `TURNSTILE_EXPECTED_HOSTNAMES` in `settings/base.py`, required in `settings/prod.py`, `apps/core/checks.py`, `verify_turnstile` |
 | Generic errors with request ID; DEBUG off; every 403 audited (D21) | `apps/core/exceptions.py`, `apps/core/views.py` |
 | JSON logs, UTC, redaction of secrets | `apps/core/logging.py` |
@@ -196,8 +224,8 @@ Each scoped model declares `rbac = ScopePaths(faculty=…, department=…, offer
 Allowed scope per role: STUDENT {UNIVERSITY}; INSTRUCTOR {COURSE, DEPARTMENT}; HOD {DEPARTMENT,
 FACULTY}; REGISTRAR {UNIVERSITY, FACULTY}; AUDITOR {UNIVERSITY}; SYSADMIN {UNIVERSITY}.
 
-Who can grant (`GRANTABLE_ROLES`): via `role.grant` — SYSADMIN → any role (API refuses SYSADMIN,
-see D13), REGISTRAR → STUDENT, INSTRUCTOR; via `instructor.assign` — HOD → INSTRUCTOR within
+Who can grant (`GRANTABLE_ROLES`): via `role.grant`: SYSADMIN → any role (API refuses SYSADMIN,
+see D13), REGISTRAR → STUDENT, INSTRUCTOR; via `instructor.assign`: HOD → INSTRUCTOR within
 scope. Never to oneself (service + DB CHECK).
 
 ### 5.2 Catalogue and matrix
@@ -303,7 +331,7 @@ class AssignmentViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
         record("assignment.create", request=self.request, object_type="assignment", object_id=obj.pk)
 ```
 
-Rules (a verifier checks every one):
+Rules (review checks every one):
 
 * **R-PERM** Every view sets `required_permissions` (or is a documented public/SELF view with
   `permission_classes = [AllowAny]` / `[IsActiveUser]`). Never set `authentication_classes = []`.
@@ -318,7 +346,7 @@ Rules (a verifier checks every one):
 * **R-SERIALIZER** Explicit `fields = [...]` lists (never `__all__`); read-only for ids, owners,
   timestamps, status fields changed by workflow actions; never serialise `password`,
   `answer_key`, any encrypted field (except the documented SELF/profile endpoints), `token_hash`,
-  `refresh_token_hash`.
+  `session_key_hash`, `device_hash`, any refresh token or its hash.
 * **R-TIME** Deadlines, quiz timers, lateness use `django.utils.timezone.now()` only. Client
   timestamps are ignored.
 * **R-AUDIT** Call `apps.audit.services.record(action, request=…, object_type=…, object_id=…, outcome=…)`
@@ -336,7 +364,7 @@ Rules (a verifier checks every one):
 * **R-THROTTLE** Login/MFA/reset views: `throttle_scope = "auth"`; exports: `"export"`; messages
   and forum posts: `"message"`.
 * **R-ERRORS** Raise DRF exceptions (`ValidationError({"field": [...]})`, `PermissionDenied`,
-  `NotFound`) – the global handler produces the error envelope. Business-rule conflicts use
+  `NotFound`); the global handler produces the error envelope. Business-rule conflicts use
   HTTP 409 with `raise Conflict("message")` defined in your app as
   `class Conflict(APIException): status_code = 409; default_code = "conflict"`. Django
   `ValidationError` → 400 and `IntegrityError` → 409 are mapped globally (D21).
@@ -349,13 +377,22 @@ Rules (a verifier checks every one):
 * JSON only (requests); responses JSON except CSV exports. Trailing slashes on all paths.
 * IDs are UUID strings. Datetimes ISO-8601 UTC. Scores are strings with 2 decimals (DRF Decimal).
 * Pagination: `{count, next, previous, results}`; `?page=`, `?page_size=` (≤100).
+* Strict input (D31): unknown body keys, unknown or repeated query parameters (views declare
+  `allowed_query_params`; list views also take `page`/`page_size`) and invalid enum values answer 400
+  `validation_error`; path variables are typed (`uuid` or an enum regex), so a bad one is 404.
+* Attempt limiter (D30): login, MFA login, password reset and reset confirm answer 429 `rate_limited`
+  with `Retry-After` (audit `auth.backoff`).
 * Errors: `{"error": {"code", "message", "request_id", "fields"?}}`. Codes used so far:
   `validation_error, not_authenticated, permission_denied, mfa_required, not_found,
   method_not_allowed, unsupported_media_type, rate_limited, csrf_failed, payload_too_large,
   server_error, conflict, invalid_credentials, sod_violation, published_immutable, quiz_time_expired,
-  two_person_required`.
-* Status codes: 200/201/204; 400 validation; 401 no session; 403 permission/CSRF/MFA; 404 not
-  found or out of scope; 409 workflow conflict; 413; 415; 429.
+  two_person_required`. WP4 adds `precondition_failed` (412) and `precondition_required` (428). WP3 adds (all 401 unless noted): `token_expired, token_invalid, token_revoked,
+  session_required, token_session_mismatch, session_drift, no_session, refresh_invalid, refresh_reuse`;
+  API CSRF failures are 403 `csrf_failed` (`core.authentication.CsrfFailed`).
+* Status codes: 200/201/204; 400 validation; 401 no session or bad/expired token; 403 permission/CSRF/MFA; 404 not
+  found or out of scope; 409 workflow conflict; 412 `If-Match` mismatch; 413; 415; 428 `If-Match` missing; 429.
+* Throttle scopes: `auth` 10/min, `export` 10/hour, `refresh` 30/min, `message` 20/min, `upload` 20/hour,
+  `verify` 30/hour (public transcript verification, per network prefix).
 
 ### 6.3 Tests
 
@@ -380,7 +417,9 @@ FKs to users use `ON DELETE PROTECT` (users are soft-deleted / anonymised, never
 | users (accounts) | id, email, password_hash, full_name, status, mfa_enabled, failed_logins, locked_until, last_login_at | email unique + lower(email) unique; status ∈ ACTIVE/LOCKED/SUSPENDED/DELETED; failed_logins ≥ 0 |
 | user_profiles | user_id (PK/FK), national_id_enc, phone_enc, date_of_birth_enc, address_enc | all BYTEA AES-256-GCM |
 | mfa_factors | id, user_id, type, secret_enc, credential_id | type ∈ TOTP/WEBAUTHN; credential_id unique when set; WEBAUTHN needs credential_id. `secret_enc` = TOTP base32, or JSON `{"public_key","sign_count","transports"}` for WebAuthn |
-| sessions | id, user_id, refresh_token_hash, ip, expires_at, revoked_at | hash unique |
+| sessions (the token family) | id, user_id, session_key_hash, device_hash, ua_family, ip, expires_at, last_refreshed_at, revoked_at, revoke_reason | hash unique; `revoke_reason` CHECK "" or a `RevokeReason` value |
+| refresh_tokens | id, session_id, token_hash, generation, used_at, access_jti, access_expires_at | token_hash unique; (session, generation) unique; `used_at` NULL = current token |
+| mfa_recovery_codes | id, user_id, code_hash, used_at | Argon2id hash (m=19456, t=2, p=1), never the code; (user, used_at) index |
 | password_resets | id, user_id, token_hash, expires_at, used_at | hash unique |
 | consents | id, user_id, purpose, granted_at, withdrawn_at | one active per purpose; withdrawn ≥ granted |
 | roles (rbac) | id, code, name, is_system | code unique ∈ 6 codes |
@@ -402,23 +441,25 @@ FKs to users use `ON DELETE PROTECT` (users are soft-deleted / anonymised, never
 | attendance | id, offering_id, user_id, session_date, status | (offering, user, date) unique; status enum |
 | assignments (assessment) | id, offering_id, title, instructions, due_at, max_score, rubric (E5, JSONB) | max_score > 0; rubric points sum to max_score (API) |
 | submissions | id, assignment_id, student_id, answer_html_sanitised, submitted_at, is_late, similarity_score | (assignment, student) unique; similarity 0–100; **RLS** |
+| submission_files | id, assignment_id, student_id, original_filename, extension, content_type, size_bytes, sha256, storage_name (UUIDv4, unique), received_at, is_late, scan_status, scan_signature, scanned_at, scan_attempts | extension ∈ pdf/docx/zip; 0 < size ≤ 10 MiB; scan_status ∈ PENDING/CLEAN/INFECTED; **RLS** (owner or `submission.view`; owner-only INSERT, born PENDING; owner-only UPDATE limited by the `submission_files_guard` trigger; no DELETE); rows never deleted by the app |
 | quizzes | id, offering_id, title, time_limit | time_limit > 0 (minutes) |
 | questions | id, quiz_id, type, body, options (E3), answer_key_enc | type enum; MCQ needs options |
 | quiz_attempts | id, quiz_id, student_id, started_at, answers_json, score, submitted_at (E4) | (quiz, student) unique; score ≥ 0; **RLS** |
-| grades | id, enrolment_id, assessment_type, assessment_id, score, status, graded_by, approved_by, rubric_scores (E5, JSONB) | approved_by ≠ graded_by; APPROVED/PUBLISHED need approver; score ≥ 0; (enrolment, type, assessment) unique |
-| grade_history | id, grade_id, old_score, new_score, changed_by, reason, changed_at | reason ≠ ''; **insert-only** |
-| grade_change_requests (E1) | id, grade_id, kind, requested_by, reason, proposed_score, status, decided_by, decided_at, decision_note | decided_by ≠ requested_by; OPEN ⇔ decided_by NULL; reason ≠ '' |
+| grades | id, enrolment_id, assessment_type, assessment_id, score, status, graded_by, approved_by, rubric_scores (E5, JSONB), version (D35) | approved_by ≠ graded_by; APPROVED/PUBLISHED need approver; score ≥ 0; (enrolment, type, assessment) unique |
+| grade_history | id, grade_id, old_score, new_score, changed_by, reason_enc (BYTEA, encrypted), changed_at | reason_enc NOT NULL; **insert-only** |
+| grade_change_requests (E1) | id, grade_id, kind, requested_by, reason_enc, proposed_score, status, decided_by, decided_at, decision_note_enc (BYTEA, encrypted, NULL when empty) | decided_by ≠ requested_by; OPEN ⇔ decided_by NULL; reason_enc NOT NULL |
+| issued_transcripts (records) | id, student_id, payload (canonical JSON text, the signed bytes), sha256, signature (base64url), kid, issued_at, revoked_at | student FK PROTECT; rows are never edited except `revoked_at` |
 | audit_logs (audit) | id, ts, actor_id, actor_role, action, object_type, object_id, ip, outcome, prev_hash, hash | outcome enum; hash unique; **insert-only** |
 | data_subject_requests (E2, privacy) | id, user_id, type, status, details, handled_by, completed_at, handler_note | handled_by ≠ user_id; enums |
 
-Schema changes: only via the architect. A builder who needs one stops and reports
-`ESCALATE: schema change needed — <table/column/why>`.
+Schema changes: only through design review. A developer who needs one stops and reports
+`QUESTION: schema change needed — <table/column/why>`.
 
 ---------------------------------------------------------------------------------------------------
 
 ## 8. Per-app API specification
 
-Notation: `METHOD path` — permission — scope/business rules. Paths are relative to the app prefix.
+Notation: `METHOD path`, permission, scope/business rules. Paths are relative to the app prefix.
 "SELF" = `IsActiveUser`, acts on `request.user` only. "PUBLIC" = `AllowAny` (still CSRF-checked on
 writes, still throttled).
 
@@ -430,23 +471,27 @@ Foundation already provides: models, `SessionPolicyMiddleware`, `services/sessio
 
 | Endpoint | Access | Rules |
 |---|---|---|
-| `POST login/` | PUBLIC, throttle `auth` | Body `{email, password, turnstile_token?}`. Unknown email → run a dummy `check_password` (timing parity) → 400 `invalid_credentials`. Wrong password, locked (`locked_until > now`), non-ACTIVE → same 400 `invalid_credentials` message. Failure: `failed_logins += 1` and record the window start in cache `login_fail_window:<user_id>` (TTL 15 min); at ≥ `LOGIN_CAPTCHA_THRESHOLD` (3) require a valid Turnstile token (verify server-side at `https://challenges.cloudflare.com/turnstile/v0/siteverify`, fixed URL, requiring `success: true` and a hostname in `TURNSTILE_EXPECTED_HOSTNAMES`; CAPTCHA applies **iff `settings.TURNSTILE_ENABLED`** — never infer "disabled" from an empty secret; when enabled and Cloudflare is unreachable, fail closed); at ≥ 5 within 15 min set `locked_until = now + 15 min`. Audit `auth.login` DENIED/SUCCESS. Success with an MFA factor: store pre-auth `{"uid", "at"}` in session key `_sl_preauth` (TTL `MFA_PREAUTH_TTL_SECONDS`), `cycle_key()`, respond `{"mfa_required": true, "methods": [...]}`; no login yet. Success without factors: `start_session()`, reset counters, respond `{"mfa_required": false, "mfa_enrolment_required": <bool>}`; the flag is true for a staff account while `MFA_REQUIRED_FOR_STAFF`, and that session is **enrolment-only** (see below). Response includes `captcha_required` when applicable. |
+| `POST login/` | PUBLIC, throttle `auth` | Body `{email, password, turnstile_token?}`. Unknown email → run a dummy `check_password` (timing parity) → 400 `invalid_credentials`. Wrong password, locked (`locked_until > now`), non-ACTIVE → same 400 `invalid_credentials` message. Failure: `failed_logins += 1` and record the window start in cache `login_fail_window:<user_id>` (TTL 15 min); at ≥ `LOGIN_CAPTCHA_THRESHOLD` (3) require a valid Turnstile token (verify server-side at `https://challenges.cloudflare.com/turnstile/v0/siteverify`, fixed URL, requiring `success: true` and a hostname in `TURNSTILE_EXPECTED_HOSTNAMES`; CAPTCHA applies **iff `settings.TURNSTILE_ENABLED`**; never infer "disabled" from an empty secret; when enabled and Cloudflare is unreachable, fail closed); at ≥ 5 within 15 min set `locked_until = now + 15 min`. Audit `auth.login` DENIED/SUCCESS. Success with an MFA factor: store pre-auth `{"uid", "at"}` in session key `_sl_preauth` (TTL `MFA_PREAUTH_TTL_SECONDS`), `cycle_key()`, respond `{"mfa_required": true, "methods": [...]}`; no login yet. Success without factors: `start_session()`, reset counters, respond `{"mfa_required": false, "mfa_enrolment_required": <bool>, "access_token", "token_type": "Bearer", "expires_in"}` and set the refresh cookie (WP3); the flag is true for a staff account while `MFA_REQUIRED_FOR_STAFF`, and that session is **enrolment-only** (see below). Response includes `captcha_required` when applicable. |
 | `POST login/mfa/totp/` | PUBLIC (needs valid `_sl_preauth`), throttle `auth` | `{code}`; `pyotp.TOTP(secret).verify(code, valid_window=1)`; reject reuse of the same time-step (cache `totp_used:<factor_id>:<step>`). 5 wrong codes → drop pre-auth. On success `start_session()`. Audit `auth.mfa`. |
 | `POST login/mfa/webauthn/options/`, `POST login/mfa/webauthn/verify/` | PUBLIC (pre-auth) | py_webauthn authentication ceremony; challenge in session; `rp_id=WEBAUTHN_RP_ID`, `expected_origin=FRONTEND_ORIGIN`; update `sign_count`, reject counter regression. |
-| `POST logout/` | SELF, enrolment | `end_session()`; audit `auth.logout`. 204. |
+| `POST login/mfa/recovery/` | PUBLIC (pre-auth), throttle `auth` | WP4, D37: `{code}`; attempt limiter as the other second steps; `normalise` (malformed counts as a failure) then single-use `consume`; failure through the same path as a wrong TOTP (5 drop the pre-auth state); success marks the session MFA-verified (D26) and issues tokens. Audit `auth.mfa.recovery`; e-mail notice `recovery_code_used` (never the code). `login/` lists `"recovery"` in `methods` while codes remain. |
+| `POST refresh/` | PUBLIC (needs the session cookie and the refresh cookie), CSRF, throttle `refresh` (30/min, per session key) plus the attempt limiter (only invalid cookies count) | WP3, D32: rotate the refresh token; 200 `{access_token, token_type, expires_in}` and a new cookie. 401 `no_session` (not counted), `refresh_invalid`, `refresh_reuse` (family revoked, SIEM alert), `session_drift`; 429 `rate_limited`. |
+| `POST logout/` | SELF, enrolment | `end_session(LOGOUT)`; clear the refresh cookie; audit `auth.logout`. 204. |
 | `GET me/` | SELF, enrolment | `{id, email, full_name, mfa_enabled, mfa_enrolment_required, roles, permissions}` = user fields + `describe_access(user)`; no profile PII. Contract used by the SPA (`frontend/src/lib/types.ts: Me`). |
 | `GET me/profile/`, `PATCH me/profile/` | SELF | Own profile: phone, address editable; national_id shown masked (last 4 only); date_of_birth read-only. |
 | `POST password/change/` | SELF, enrolment, throttle `auth` | `{current_password, new_password}`; validate; set; `revoke_user_sessions(except current)`; `update_session_auth_hash`; email notice; audit. |
 | `POST password/reset/` | PUBLIC, throttle `auth` | `{email}` → always 202 `{}`. If ACTIVE user: invalidate unused tokens, `token = secrets.token_urlsafe(32)`, store SHA-256, expires 15 min, email `FRONTEND_ORIGIN/password/reset#token=<token>` (fragment: never sent to servers/logs). |
 | `POST password/reset/confirm/` | PUBLIC, throttle `auth` | `{token, new_password}`; single use; set password; `used_at`; revoke all sessions; clear lockout; email notice; audit. |
-| `GET sessions/` | SELF, enrolment | Own active sessions `{id, ip, created_at, expires_at, current}`. |
-| `DELETE sessions/{id}/` | SELF, enrolment | Own only (404 otherwise); revoke; if current → logout. |
+| `GET sessions/` | SELF, enrolment | Own active sessions `{id, ip, ua_family, created_at, last_refreshed_at, expires_at, current}` (never `device_hash`). |
+| `DELETE sessions/{id}/` | SELF, enrolment | Own only (404 otherwise); `revoke_sessions(USER)`; if current → logout and clear the refresh cookie. |
 | `POST sessions/revoke-others/` | SELF, enrolment | |
 | `GET mfa/factors/` | SELF, enrolment | `{id, type, created_at}` only. |
 | `POST mfa/totp/setup/` | SELF, enrolment | Generate secret, keep it in session until confirmed, return `{otpauth_uri, secret}` once. |
 | `POST mfa/enrolment-code/` | SELF, enrolment, throttle `auth` | D26: session not MFA-verified → 202 `{}` and a single-use enrolment code is e-mailed (minted in the Celery task; 1/min, 5/h per account); otherwise 409. Audit. |
 | `POST mfa/totp/confirm/` | SELF, enrolment | `{code, password, enrolment_code?}` (step-up; `enrolment_code` required when the session has not passed a second factor, D26) → create factor, `mfa_enabled=True`, revoke other sessions, email, audit. |
 | `POST mfa/webauthn/register/options/`, `…/verify/` | SELF, enrolment | Registration ceremony; store credential. Verify takes `{credential, password, enrolment_code?}` (D26 as above). |
+| `GET mfa/recovery-codes/` | SELF | `{remaining, generated_at}`. |
+| `POST mfa/recovery-codes/` | SELF, throttle `auth` | `{password}` step-up; MFA-enabled accounts only (409 otherwise). Replaces all codes and returns `{codes: [10]}` exactly once. Audit `mfa.recovery_codes.generate`; notice e-mail `recovery_codes_generated` (never the codes). |
 | `DELETE mfa/factors/{id}/` | SELF | Requires `{password}` re-auth; staff cannot remove their last factor; audit. |
 
 **Enrolment-only session (`MFA_REQUIRED_FOR_STAFF`).** A staff account (any active non-STUDENT
@@ -532,6 +577,10 @@ Put the assignment logic in `apps/academics/services.py` (`assign_instructor`, `
 | `GET assignments/{id}/submission/` | submission.view_own | Own submission or 404. |
 | `PUT assignments/{id}/submission/` | submission.create_own | `{answer_html}`. ACTIVE enrolment and offering OPEN. `submitted_at = now()`, `is_late = now() > due_at`. Resubmission allowed until `due_at`; after the deadline only a first (late) submission is accepted; locked (409) once any grade exists for (enrolment, ASSIGNMENT, id). Max 200 000 chars after sanitising. |
 | `GET assignments/{id}/submissions/` | submission.view | Scoped. |
+| `POST assignments/{id}/files/` | submission.create_own | Multipart with exactly one part `file` and no other fields. ACTIVE enrolment, offering OPEN, no grade (409), at most 5 files per assignment (409), after `due_at` only a first file (409; `is_late = true`). Extension allowlist pdf/docx/zip, declared MIME, magic bytes, structure checks (no macros, no PDF active content, zip limits), 10 MiB cap, throttle `upload` 20/hour. Stored as a UUID name outside the web root; answers 201 with the receipt (`sha256`, server `received_at`, `scan_status` PENDING). A Celery task scans it with clamd; only a CLEAN file can be downloaded (D34). |
+| `GET assignments/{id}/files/mine/` | submission.view_own | Own files for the assignment, newest first (receipt shape). |
+| `GET assignments/{id}/files/` | submission.view | Scoped, paginated; receipt plus `student {id, full_name}`. |
+| `GET submission-files/{id}/`, `GET submission-files/{id}/download/` | submission.view, submission.view_own | Scoped (D25; out of scope is 404). Download: 409 `file_not_available` unless CLEAN **and** the file is in `clean/` (only the scan worker moves it there; a CLEAN row without it is audited DENIED with the security event `upload.clean_without_file`); otherwise an attachment (`submission-<id>.<ext>`) with `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Cross-Origin-Resource-Policy: same-origin`. No PUT, PATCH or DELETE exists (405). Audit `submission_file.upload`, `.scan_clean`, `.quarantine`, `.download`. |
 | Celery `compute_similarity(assignment_id)` | – | Word 5-gram Jaccard vs. other submissions of the same assignment, store max × 100; run inside `rls_user(<instructor id who triggered>)`. Optional. |
 | `GET/POST offerings/{oid}/quizzes/`, `PATCH quizzes/{id}/` | quiz.view(_enrolled) / quiz.manage | |
 | `GET/POST quizzes/{id}/questions/`, `PATCH/DELETE questions/{id}/` | quiz.view / quiz.manage | `answer_key` write-only (D12); GET returns `has_answer_key`. Students never call this endpoint. Edits blocked (409) once any attempt exists. |
@@ -542,7 +591,8 @@ Put the assignment logic in `apps/academics/services.py` (`assign_instructor`, `
 | `GET quizzes/{id}/attempts/`, `POST attempts/{id}/mark/` | quiz_attempt.view / quiz_attempt.grade | Mark `{question_id: 0|1}` for SHORT/ESSAY, recompute score; never your own attempt (D20). |
 | `GET offerings/{oid}/grades/` | grade.view | Scoped gradebook. |
 | `POST offerings/{oid}/grades/` | grade.enter | `{enrolment_id, assessment_type, assessment_id, score?, rubric_scores?}`; enrolment ACTIVE STUDENT in this offering and not the caller's own (D20); assessment belongs to the offering; score ≤ assignment.max_score (ASSIGNMENT) or ≤ 100 (QUIZ, FINAL); with `rubric_scores` the server derives `score` (D19). `graded_by = request.user`, status DRAFT; grade_history row (old NULL, reason "initial entry"). |
-| `PATCH grades/{id}/` | grade.enter | `{score? | rubric_scores?, reason}` DRAFT only (409 otherwise); grade_history row; audit. |
+| `GET grades/{id}/` | grade.view | WP4, D35: the grade (staff shape, with `version`) and header `ETag: "<version>"`. Same scope rules as the gradebook. |
+| `PATCH grades/{id}/` | grade.enter | `{score? | rubric_scores?, reason}` DRAFT only (409 otherwise); **requires `If-Match: "<version>"`** (D35: 428 missing or `*`, 412 weak/malformed/stale); grade_history row; audit. The response carries the new `ETag`. Every grade write (edit, submit, approve, return, publish, decided change request) increments `version`. |
 | `POST grades/{id}/submit/` | grade.enter | DRAFT → SUBMITTED. |
 | `POST grades/{id}/approve/` | grade.approve | SUBMITTED → APPROVED; `approved_by = request.user`; if `request.user == graded_by` → 403 `sod_violation` (DB CHECK is the backstop). |
 | `POST grades/{id}/return/` | grade.approve | SUBMITTED → DRAFT, `{reason}` required; audit. |
@@ -560,7 +610,11 @@ PUBLISHED grades are never changed by PATCH (409 `published_immutable`).
 
 | Endpoint | Permission | Rules |
 |---|---|---|
-| `GET my/transcript/` | transcript.view_own | PUBLISHED FINAL grades over all own enrolments (ACTIVE or COMPLETED): course code/title/credits, term, score; total credits passed (score ≥ `PASS_MARK`). JSON; printing via a print stylesheet (no files stored). |
+| `GET my/transcript/` | transcript.view_own | PUBLISHED FINAL grades over all own enrolments (ACTIVE or COMPLETED): course code/title/credits, term, score; total credits passed (score ≥ `PASS_MARK`). JSON (with a print stylesheet). |
+| `GET my/transcript/csv/` | transcript.view_own; throttle `export` | WP4: CSV `term,course_code,course_title,credits,score,passed`, formula injection neutralised; attachment `transcript-YYYYMMDD.csv`. Audit `transcript.export` (`object_type=transcript.csv`, `object_id` = user id). No user parameter exists. |
+| `GET my/transcript/pdf/` | transcript.view_own; throttle `export` | WP4, D36: issues and Ed25519-signs a new transcript (`issued_transcripts` row) and returns an A4 PDF (fpdf2, DejaVu fonts, QR code to `FRONTEND_ORIGIN/verify-transcript#id=..&h=..`); attachment `transcript-YYYYMMDD.pdf`. Audit `transcript.export` (`object_type=transcript.pdf`, `object_id` = transcript id). |
+| `POST transcripts/verify/` | PUBLIC (reviewed `AllowAny` exception, CSRF enforced), throttle `verify` 30/hour | WP4, D36: `{transcript_id: uuid, sha256: 64 lowercase hex}`; always 200. `{valid: true, transcript_id, issuer, issued_at, student_id, student_name, pass_mark, rows: [{term, course_code, course_title, credits, score, passed}], credits_passed, kid}` (the signed content, so the reader compares every line with the document) when the row exists, is not revoked, the hash matches (constant time) and the signature verifies; otherwise `{valid: false}`. Throttle keyed on the network prefix (IPv4 as-is, IPv6 /64). Audit `transcript.verify` (SUCCESS always; DENIED at most once per network prefix per minute). |
+| `GET transcripts/public-keys/` | PUBLIC | WP4: `{keys: [JWK]}` of the current transcript key plus any retired keys in `TRANSCRIPT_PREVIOUS_PUBLIC_KEYS` (never the JWT key). |
 | `GET transcripts/{user_id}/` | transcript.view | Rows limited by `scope_filter(user, Enrolment…, "transcript.view")` (HOD sees only their departments' courses). Every access audited `transcript.view` (FERPA disclosure log). |
 | `GET my/certificates/` | certificate.view_own | One per COMPLETED enrolment with PUBLISHED FINAL ≥ `PASS_MARK`: `{course, term, issued_to, verification_code}`; code = first 16 hex of HMAC-SHA256(SECRET_KEY, enrolment_id). |
 | `GET certificates/{user_id}/` | certificate.view | Audited. |
@@ -583,6 +637,7 @@ PUBLISHED grades are never changed by PATCH (409 `published_immutable`).
 |---|---|---|
 | `GET logs/` | audit.view | Filters `actor, action (prefix), outcome, object_type, object_id, from, to`; ordered `-id`; paginated. Each query audited `audit.search`. Read-only (no write routes). |
 | `GET security-events/` | audit.view | `outcome IN (DENIED, ERROR)` or action starts with `auth.`. |
+| `GET dashboard/` | audit.view | WP4, D38: `?hours=1|24|168` (default 24, else 400). Failed sign-ins (total, lockouts, hourly buckets, spike flag), active sessions, access denials (top 5 actions), token events, upload scan counts (via the SECURITY DEFINER function on Postgres), backup status (dump, restore test). Aggregates only. Audited `audit.dashboard.view`. |
 | `POST verify/` | audit.verify | `verify_chain()` → `{ok, first_bad_id, rows_checked}`; audited. |
 
 ---------------------------------------------------------------------------------------------------
@@ -591,10 +646,11 @@ PUBLISHED grades are never changed by PATCH (409 `published_immutable`).
 
 ### 9.1 Conventions (FROZEN foundation, all WPs)
 
-* **HTTP**: only `src/lib/api.ts` (`api.get/post/put/patch/delete`). Cookie session, CSRF token in
-  memory, `credentials: 'same-origin'`, absolute URLs rejected. After login or logout call
+* **HTTP**: only `src/lib/api.ts` (`api.get/post/put/patch/delete`, plus `apiUpload` / `apiDownload`). Cookie
+  session, CSRF token and the short-lived access token (D32, sent as a bearer) in module memory,
+  `credentials: 'same-origin'`, absolute URLs rejected. A 401 triggers one silent refresh and one retry. After login or logout call
   `resetCsrfToken()` then `auth.refresh()`.
-* **No tokens or personal data in localStorage/sessionStorage** (ESLint error).
+* **No tokens or personal data in localStorage/sessionStorage** (ESLint error). The access token lives in memory only; the refresh token is an HttpOnly cookie script cannot read.
 * **No raw HTML** (`dangerouslySetInnerHTML`, `innerHTML`, `insertAdjacentHTML`, `document.write`
   are ESLint errors). Rich text → `<SafeHtml html={...} />`. Videos → `<VideoEmbed url title />`.
   Plain-text fields render as `{text}`. Links from data are rendered only after an http(s) check.
@@ -639,8 +695,8 @@ PUBLISHED grades are never changed by PATCH (409 `published_immutable`).
 
 ## 10. Change control (FROZEN files)
 
-Builders must not edit these. Need a change? Stop and report
-`ESCALATE: foundation change needed — <file> — <reason>`.
+Developers must not edit these. Need a change? Stop and report
+`QUESTION: foundation change needed — <file> — <reason>`.
 
 * `backend/config/**`, `backend/conftest.py`, `backend/requirements*.txt`, `backend/pyproject.toml`
 * `backend/apps/*/models.py`, `backend/apps/*/migrations/**`, `backend/apps/*/apps.py`
@@ -652,11 +708,46 @@ Builders must not edit these. Need a change? Stop and report
 * `frontend/package.json`, `package-lock.json`, `vite.config.ts`, `tsconfig.json`, `eslint.config.js`, `index.html`
 * `frontend/src/{main.tsx,index.css,app/**,auth/**,lib/**,components/**,pages/**,test/**}`
 
-New npm or pip dependencies are requested from the router, not added by builders.
+New npm or pip dependencies are requested from the project lead, not added ad hoc.
 
 Approved changes to FROZEN files (owner approval required; record each here):
 
 * 2026-11-28 `backend/apps/rbac/services.py`: student rule D25 (`is_staff_permission`, `student_offering_ids`, `blocked_by_student_rule`; `matching_roles` and `scope_q` refuse staff permissions on offerings the user studies in). Changed with owner approval for this one rule; no other behaviour changed.
+* 2026-12-05 WP1 (SRS conformance) `backend/config/settings/{base,test}.py`: session timeouts, Argon2 hasher, Referrer-Policy, limiter settings, query allowlist middleware; `test.py` sets `LOGIN_BACKOFF_BASE_SECONDS = 0`.
+* 2026-12-05 WP1 `backend/apps/core/serializers.py` (new), `backend/apps/core/params.py` (new): strict serializer bases and `enum_param`.
+* 2026-12-05 WP1 `backend/apps/core/middleware.py`: `QueryParamAllowlistMiddleware`.
+* 2026-12-05 WP1 `backend/apps/core/net.py` (new, `network_prefix`) and `backend/apps/core/tests/test_strict_input.py` (new foundation test).
+* 2026-12-05 WP1 `backend/apps/accounts/middleware.py`: docstring only (15 min / 8 h).
+* 2026-12-05 WP1 `frontend/src/lib/api.ts`: `referrerPolicy: 'strict-origin'` on both fetch calls (D27).
+* 2026-12-05 WP3 `backend/apps/accounts/models.py` (+ `migrations/0002_tokens.py`): `RefreshToken`, `RevokeReason`, session columns (`session_key_hash` rename, device binding, revoke reason).
+* 2026-12-05 WP3 `backend/apps/accounts/services/sessions.py`, `backend/apps/accounts/middleware.py`: `revoke_sessions`, `issue_tokens`, cookie helpers, `session_state`, drift handling.
+* 2026-12-05 WP3 `backend/apps/core/authentication.py`: `SessionBoundJWTAuthentication` (replaces `StrictSessionAuthentication`), `CsrfFailed`, `CsrfOnlySessionAuthentication`.
+* 2026-12-05 WP3 `backend/apps/core/testing.py`: `login()` issues tokens and sets the bearer and refresh cookie.
+* 2026-12-05 WP3 `backend/config/settings/{base,prod,dev,test}.py`: JWT and refresh-cookie settings, key validation in `prod.py`.
+* 2026-12-05 WP3 `backend/requirements.txt`: PyJWT 2.15.1.
+* 2026-12-05 WP3 `frontend/src/lib/api.ts`, `frontend/src/auth/AuthContext.tsx`: in-memory access token, refresh, upload/download helpers, silent refresh on load.
+* 2026-12-05 WP3 review `backend/apps/privacy/services.py`: erasure clears session fingerprints, retention prunes expired refresh tokens, export lists `ua_family` and `last_refreshed_at`.
+* 2026-12-05 WP3 `docker-compose.yml`, `deploy/**`: `jwt_signing_key` secret, Vault template, nginx refresh location, WAF exclusions, pgAudit table list.
+* 2026-12-05 WP2 `backend/apps/assessment/models.py` (+ `migrations/0003_submission_files.py`): `SubmissionFile`, `ScanStatus`, RLS and the two SECURITY DEFINER functions; `Submission` docstring.
+* 2026-12-05 WP2 `backend/config/settings/{base,prod}.py`: upload, ClamAV and scanner settings, `upload` throttle, `assessment-rescan-pending` beat entry, prod guards.
+* 2026-12-05 WP2 `backend/apps/core/middleware.py`: `BodySizeLimitMiddleware` raises the cap on the upload route only. `backend/apps/core/tests/test_prod_settings.py`: upload guards.
+* 2026-12-05 WP2 `backend/apps/privacy/services.py`: data export lists file metadata; erasure redacts `original_filename`.
+* 2026-12-05 WP2 `backend/Dockerfile`, `docker-compose.yml`, `deploy/**`: uploads volume, `scan` network, `clamav` service and `clamd.conf`, nginx upload location, WAF body limits and rule 10005, egress allow-list, pgAudit table list.
+* 2026-12-05 WP4 `backend/apps/accounts/models.py` (+ `migrations/0003_recovery_codes.py`): `MfaRecoveryCode`.
+* 2026-12-05 WP4 `backend/apps/assessment/models.py` (+ `migrations/0004_grade_version.py`): `Grade.version`.
+* 2026-12-05 WP4 `backend/apps/records/models.py` (+ `migrations/0001_issued_transcripts.py`): `IssuedTranscript`.
+* 2026-12-05 WP4 `backend/config/settings/{base,prod,dev,test}.py`: `TRANSCRIPT_SIGNING_KEY`, `verify` throttle rate, prod key checks and `REQUIRE_TRANSCRIPT_SIGNING_KEY`.
+* 2026-12-05 WP4 `backend/requirements.txt`: fpdf2 2.9.0, segno 1.6.6 (DejaVu fonts and licence in `apps/records/fonts/`).
+* 2026-12-05 WP4 `docker-compose.yml`, `deploy/scripts/init-secrets.sh`, `deploy/vault/**`: `transcript_signing_key` secret (backend only; worker and migrate set `REQUIRE_TRANSCRIPT_SIGNING_KEY=false`), Vault template.
+* 2026-12-05 WP4 `deploy/backup/{common,pg-dump-nightly,base-backup,restore}.sh`: `record_backup_event` calls.
+* 2026-12-05 WP4 `backend/apps/privacy/services.py`: erasure deletes recovery codes and revokes issued transcripts. `frontend/src/features/**`: recovery codes, grade `If-Match`, transcript downloads and verifier, security dashboard.
+* 2026-12-05 WP5 `backend/config/settings/{base,prod,dev,test}.py`, new `demo.py` and `schema.py`: `DEMO_TOOLS_ENABLED` (hard-coded False in prod), demo overrides read only from `DEMO_*` names, offline OpenAPI settings.
+* 2026-12-05 WP5 `backend/apps/core/management/commands/seed_demo.py`, `backend/apps/core/demo.py`, new `demo_guard.py`, `seed_loadtest.py`, `mint_loadtest_sessions.py`; `backend/apps/accounts/services/device.py`: `device_hash_for(ua, ip)`.
+* 2026-12-05 WP5 `backend/requirements-dev.txt`: drf-spectacular 0.30.0 (dev only).
+* 2026-12-05 WP5 `docker-compose.yml`, `deploy/**`: `deploy/nginx/rate-limits.conf` split out, `deploy/loadtest/`, `deploy/compose/loadtest.yml` (k6 service), AES256 pin in `deploy/backup/common.sh` and its check in `restore.sh`, EXIT-trap cleanup in `restore.sh`.
+* 2026-12-05 WP6 new top-level `security-tests/` (pytest DAST suite, ZAP plan, `run_dast.sh`) and `deploy/compose/dast.yml` (demo settings plus `DEMO_JWT_ACCESS_TTL_SECONDS`, D41). `docker-compose.yml` is unchanged.
+* 2026-12-05 WP7b (SRS conformance, D43) `backend/apps/assessment/models.py` (+ new `migrations/0005_encrypt_grade_free_text.py`): grade free text encrypted; `backend/apps/core/management/commands/rotate_field_keys.py`: insert-only trigger handling; `backend/apps/rbac/catalogue.py` (B101 only); `backend/apps/accounts/models.py` and `backend/apps/accounts/services/sessions.py` (one `# nosec B105` comment each); `backend/apps/core/tests/test_postgres_controls.py` (line 118 only), new `backend/apps/core/tests/test_crypto_grade_text.py`.
+* 2026-12-05 WP7c (SRS conformance, D44) `backend/apps/audit/management/commands/record_backup_event.py`: `warm_copy` kind; `backend/apps/audit/dashboard.py` and `frontend/src/features/audit/SecurityDashboardPage.tsx` (not frozen): the "Immutable copy" line; new `deploy/minio/**`, `deploy/backup/{mc-transfer,fetch-warm}.sh`, `deploy/compose/loadtest-minio.yml`; `docker-compose.yml` gains the `storage` profile services (minio, minio-init, mc-backup), the `storage` network and four secrets; new tests `backend/apps/core/tests/test_minio_tier_config.py`, additions to `test_dashboard.py`, `securityDashboard.test.tsx` and `test_gen_internal_certs.py`.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -726,7 +817,8 @@ py -m venv .venv && .venv/Scripts/python -m pip install -r requirements-dev.txt
 .venv/Scripts/python -m pytest -q                       # SQLite: Postgres-only tests are skipped
 export FIELD_ENCRYPTION_KEYS=<from: python manage.py generate_keys>   # dev server only
 .venv/Scripts/python manage.py migrate && .venv/Scripts/python manage.py runserver
-DEMO_PASSWORD='<12+ chars>' .venv/Scripts/python manage.py seed_demo   # synthetic users
+DEMO_PASSWORD='<12+ chars>' .venv/Scripts/python manage.py seed_demo   # synthetic users (dev settings only; D39)
+DEMO_PASSWORD='<12+ chars>' DEMO_TOTP_SEED='<random>' .venv/Scripts/python manage.py seed_demo --totp   # + staff TOTP pre-enrolled
 ```
 
 Full stack (Docker):
@@ -734,6 +826,7 @@ Full stack (Docker):
 ```
 sh deploy/scripts/init-secrets.sh                 # once; creates ./secrets (git-ignored)
 docker compose up -d --build                      # https://localhost:8443 (self-signed)
+docker compose run --rm -e DJANGO_SETTINGS_MODULE=config.settings.demo -e DEMO_PASSWORD -e DEMO_TOTP_SEED migrate   python manage.py seed_demo --allow-non-debug --totp   # demo data; refuses unless FRONTEND_ORIGIN is localhost (D39)
 docker compose --profile test run --rm test       # backend tests on PostgreSQL 16 (incl. RLS)
 docker compose exec backend python manage.py check --deploy
 BOOTSTRAP_PASSWORD='<12+ chars>' docker compose run --rm migrate python manage.py bootstrap_sysadmin --email admin@example.org
@@ -746,6 +839,9 @@ cd frontend && npm install && npm run lint && npm test && npm run build
 npm run dev                                        # http://localhost:5173, proxies /api to :8000
 ```
 
+OpenAPI (D40, offline only): `cd backend && DJANGO_SETTINGS_MODULE=config.settings.schema .venv/Scripts/python manage.py spectacular --file ../docs/api/openapi.yaml --validate`;
+Postman and load test: `docs/api/README.md`, `loadtest/README.md`. DAST (pytest suite and authenticated ZAP scan, load-test project only): `security-tests/README.md`, `sh security-tests/run_dast.sh`. Top-level quick start: `README.md`.
+
 Other commands: `manage.py sync_rbac`, `manage.py verify_audit_chain [--anchor <json|file>]`,
 `manage.py anchor_audit_chain` (also run hourly by Celery beat), `manage.py generate_keys`,
 `manage.py apply_retention [--apply] [--max N]` (dry-run counts by default; also run daily by Celery beat),
@@ -756,13 +852,16 @@ backups, Turnstile keys): `docs/ops/`.
 
 ## 13. Known gaps and risks (tracked)
 
+* Recovery codes (WP4, D37): generating a new set asks for the account password only (step-up through `_reauth_failure`), not a fresh second factor. This is the spec's choice. Residual risk: a session that holds the password and is already MFA-verified (or an attacker with both an open session and the password) can replace the codes; mitigated by the notice e-mail `recovery_codes_generated`, the audit row, and that old codes stop working at once.
+* Coursework files (WP2): the web tier and the Celery worker share one database role (`lms_app`), so the owner's database session (for example an SQL injection in a student request) can set its own PENDING file to CLEAN; the `submission_files_guard` trigger limits what an UPDATE can change but cannot tell the two callers apart. **Mitigated by two-factor CLEAN:** a file is served only when its row is CLEAN *and* the scan worker has moved it from `files/` into `clean/`; a status changed by SQL alone answers 409, is audited DENIED and raises `upload.clean_without_file`. **Residual risk (accepted for this milestone):** code execution inside the backend or worker container (same uid, same `uploads` volume) could move a file into `clean/` itself. Full fix: a separate worker DB role with UPDATE on the scan columns only, and a web-tier mount without write access to `clean/`. The PDF check inflates only Flate object streams; streams under ASCII85, LZW or chained filters, and encrypted PDFs (refused), are left to clamd.
+
 1. MFA flows, lockout, Turnstile, email notifications: specified, built in WP1.
 2. Vault, Cloudflare Tunnel, ModSecurity, pgAudit, Wazuh, Loki, backups: stubs/docs (WP7).
 3. Postgres TLS is `prefer` in the local stack; production must use `verify-full` (WP7).
 4. Local secrets are world-readable files inside a private directory (Compose file-secret
    limitation); production uses Vault Agent with per-service ownership.
 5. RLS GUC is defence in depth only (D15). The RLS helper function mirrors `rbac.services`; if
-   scope rules change, both must change together (architect).
+   scope rules change, both must change together (design review).
 6. Retention job built: `privacy.retention_anonymise` (daily, Celery beat) / `manage.py apply_retention [--apply] [--max N]`
    anonymises ACTIVE graduates (only STUDENT enrolments, none ACTIVE, >=1 COMPLETED, last term ended more than
    `RETENTION_YEARS` ago, default and minimum 6) via `anonymise_user`, audited. Kept: anyone with a non-STUDENT grant
@@ -780,3 +879,4 @@ backups, Turnstile keys): `docs/ops/`.
     exists (`docs/ops/deploy.md`).
 11. The TOTP enrolment path has not been browser-tested; only passkey enrolment and sign-in were (1 December 2026
     retest, `hod_cs` and `sysadmin`).
+* Dynamic testing (WP6): the DAST suite and the authenticated ZAP active scan ran against the isolated load-test project with `DEMO_JWT_ACCESS_TTL_SECONDS=3600` (D41), not against production settings or the live site; refresh, logout and session-management endpoints are excluded from the scan (rotation would end it), so those are covered only by the pytest checks. Uploads were exercised without ClamAV (files stay PENDING). Evidence: `docs/evidence/dast/2026-12-05/`, `docs/evidence/loadtest/2026-12-05/`.

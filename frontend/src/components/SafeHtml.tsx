@@ -29,12 +29,14 @@ function ensureHooks() {
 
 function sanitise(html: string): DocumentFragment {
   ensureHooks()
-  return DOMPurify.sanitize(html, {
+  const fragment = DOMPurify.sanitize(html, {
     ALLOWED_TAGS,
     ALLOWED_ATTR,
     ALLOWED_URI_REGEXP: /^(?:https?:|mailto:)/i,
     RETURN_DOM_FRAGMENT: true,
   })
+  // Fail closed: DOMPurify >=3.5 types the result as nullable.
+  return fragment ?? document.createDocumentFragment()
 }
 
 interface SafeHtmlProps {

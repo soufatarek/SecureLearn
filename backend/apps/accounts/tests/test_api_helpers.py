@@ -41,8 +41,16 @@ def totp_code(secret: str, offset: int = 0) -> str:
     return pyotp.TOTP(secret).at(time.time() + 30 * offset)
 
 
+def adopt_token(client, res):
+    """Do what the SPA does: keep the access token from a login response and send it as the bearer."""
+    if res.status_code == 200 and isinstance(res.json(), dict) and "access_token" in res.json():
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {res.json()['access_token']}")
+    return res
+
+
 def login(client, email="alice@example.org", password=PASSWORD, **extra):
-    return client.post(API + "login/", {"email": email, "password": password, **extra}, format="json")
+    res = client.post(API + "login/", {"email": email, "password": password, **extra}, format="json")
+    return adopt_token(client, res)
 
 
 def issue_enrolment_code(user: User) -> str:

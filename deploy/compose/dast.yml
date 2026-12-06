@@ -1,0 +1,26 @@
+# DAST overlay (WP6, D41): switches the backend and worker to config.settings.demo and lets ONE ZAP active scan stay
+# authenticated by lengthening the access-token TTL (DEMO_JWT_ACCESS_TTL_SECONDS, at most 3600; prod.py never reads it).
+#
+# NEVER combine this with the live project. It is meant to be layered on the isolated load-test project, which already
+# pins every origin and host variable to localhost and uses its own secrets:
+#
+#   docker compose -p securelearn-loadtest -f docker-compose.yml -f deploy/compose/loadtest.yml \
+#                  -f deploy/compose/dast.yml up -d backend worker
+#
+# security-tests/run_dast.sh does exactly that (and refuses any other project name). Without DEMO_JWT_ACCESS_TTL_SECONDS in
+# the environment the stack keeps the production 600 s TTL, which is what the pytest suite runs against.
+# The scanner sends thousands of requests a minute from one address with one session, so the DRF anon/user rates (1000/min in
+# the load-test overlay, 30 and 100 in production) are lifted for the scan only; otherwise almost every authenticated
+# request would be answered 429 and the scan would test nothing. The dedicated `auth`, `upload`, `refresh`, `export`
+# and `verify` scopes keep their production rates, and the nginx zones stay as in the overlay.
+x-dast-env: &dast-env
+  DJANGO_SETTINGS_MODULE: config.settings.demo
+  DEMO_JWT_ACCESS_TTL_SECONDS: ${DEMO_JWT_ACCESS_TTL_SECONDS:-}
+  DEMO_THROTTLE_ANON: ${DEMO_THROTTLE_ANON:-2000/min}
+  DEMO_THROTTLE_USER: ${DEMO_THROTTLE_USER:-1000/min}
+
+services:
+  backend:
+    environment: *dast-env
+  worker:
+    environment: *dast-env

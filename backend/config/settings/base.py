@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import ssl
 from pathlib import Path
 
 from celery.schedules import crontab
@@ -53,6 +54,7 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "apps.accounts.middleware.SessionPolicyMiddleware",
+    "apps.core.middleware.QueryParamAllowlistMiddleware",
     "apps.core.middleware.DatabaseUserContextMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -74,6 +76,21 @@ USE_TZ = True
 # --- Database -----------------------------------------------------------------
 # lms_app (DML only, subject to RLS) at runtime; lms_migrate only for migrations.
 DB_HOST = os.environ.get("DB_HOST")
+
+
+def _db_conn_max_age() -> int:
+    raw = os.environ.get("DB_CONN_MAX_AGE", "60").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ImproperlyConfigured("DB_CONN_MAX_AGE must be an integer number of seconds") from None
+    if not 0 <= value <= 3600:
+        # Bounded sanity range only. Django checks connection age just at request start/finish, so an idle thread keeps
+        # its connection until the worker is recycled (gunicorn max_requests=2000); see docs/ops/deploy.md.
+        raise ImproperlyConfigured("DB_CONN_MAX_AGE must be between 0 and 3600")
+    return value
+
+
 if DB_HOST:
     _db = {
         "ENGINE": "django.db.backends.postgresql",
@@ -82,7 +99,12 @@ if DB_HOST:
         "NAME": os.environ.get("DB_NAME", "securelearn"),
         "USER": os.environ.get("DB_USER", "lms_app"),
         "PASSWORD": get_secret("DB_PASSWORD", ""),
-        "CONN_MAX_AGE": 0,
+        # Persistent connections (seconds). With 0, every request paid a new TCP + TLS (verify-full) + SCRAM handshake
+        # and a forked Postgres backend (docs/evidence/loadtest/2026-12-06/RESULTS.md). The RLS GUC is session-scoped,
+        # so DatabaseUserContextMiddleware resets it on every request, anonymous ones included (apps/core/db.py).
+        # DB_CONN_MAX_AGE=0 restores one connection per request.
+        "CONN_MAX_AGE": _db_conn_max_age(),
+        "CONN_HEALTH_CHECKS": True,  # a connection dropped by Postgres (restart, timeout) is replaced, not reused
         "OPTIONS": {
             "sslmode": os.environ.get("DB_SSLMODE", "prefer"),
             **({"sslrootcert": os.environ["DB_SSLROOTCERT"]} if os.environ.get("DB_SSLROOTCERT") else {}),
@@ -108,16 +130,25 @@ else:
 # --- Cache, sessions, Celery -------------------------------------------------
 REDIS_HOST = os.environ.get("REDIS_HOST")
 REDIS_PASSWORD = get_secret("REDIS_PASSWORD", "")
+# Internal transport (D42): Redis is TLS 1.3 only in production; prod.py refuses REDIS_TLS=false.
+REDIS_TLS = env_bool("REDIS_TLS", False)
+REDIS_TLS_CA_FILE = os.environ.get("REDIS_TLS_CA_FILE", "")
 if REDIS_HOST:
     _auth = f":{REDIS_PASSWORD}@" if REDIS_PASSWORD else ""
-    REDIS_URL = f"redis://{_auth}{REDIS_HOST}:{os.environ.get('REDIS_PORT', '6379')}"
+    _scheme = "rediss" if REDIS_TLS else "redis"
+    REDIS_URL = f"{_scheme}://{_auth}{REDIS_HOST}:{os.environ.get('REDIS_PORT', '6379')}"
+    _redis_tls = {"ssl_cert_reqs": "required", "ssl_ca_certs": REDIS_TLS_CA_FILE,
+                  "ssl_check_hostname": True, "ssl_min_version": ssl.TLSVersion.TLSv1_3} if REDIS_TLS else {}
     CACHES = {
         "default": {
             "BACKEND": "django.core.cache.backends.redis.RedisCache",
             "LOCATION": f"{REDIS_URL}/0",
+            "OPTIONS": dict(_redis_tls),
         }
     }
     CELERY_BROKER_URL = f"{REDIS_URL}/1"
+    if REDIS_TLS:
+        CELERY_BROKER_USE_SSL = {**_redis_tls, "ssl_cert_reqs": ssl.CERT_REQUIRED}
 else:
     REDIS_URL = None
     CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
@@ -136,6 +167,11 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": crontab(minute=30, hour=3),
         "options": {"expires": 6 * 3600},
     },
+    "assessment-rescan-pending": {  # WP2: files still PENDING after a scanner outage or lost task
+        "task": "assessment.rescan_pending",
+        "schedule": crontab(minute="*/10"),
+        "options": {"expires": 9 * 60},
+    },
 }
 RETENTION_YEARS = int(os.environ.get("RETENTION_YEARS", "6"))
 if RETENTION_YEARS < 6:  # legal floor, mirrors apps.privacy.services.MIN_RETENTION_YEARS
@@ -144,13 +180,31 @@ RETENTION_MAX_PER_RUN = int(os.environ.get("RETENTION_MAX_PER_RUN", "100"))  # l
 
 SESSION_ENGINE = "django.contrib.sessions.backends.cache"
 SESSION_COOKIE_NAME = "sl_session"
-SESSION_COOKIE_AGE = 30 * 60  # 30 idle minutes...
+SESSION_COOKIE_AGE = 15 * 60  # 15 idle minutes (SRS M06-06, D29)...
 SESSION_SAVE_EVERY_REQUEST = True  # ...sliding window
-SESSION_ABSOLUTE_TIMEOUT_SECONDS = 12 * 60 * 60  # enforced by SessionPolicyMiddleware
+SESSION_ABSOLUTE_TIMEOUT_SECONDS = 8 * 60 * 60  # 8 h absolute (D29); enforced by SessionPolicyMiddleware
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Strict"
 SESSION_COOKIE_SECURE = True
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
+
+# --- Access JWT + rotating refresh cookie (D32, D33) --------------------------
+JWT_SIGNING_KEY = get_secret("JWT_SIGNING_KEY")  # PEM, Ed25519 private key (PKCS#8); prod.py makes it required
+JWT_PREVIOUS_PUBLIC_KEYS = get_secret("JWT_PREVIOUS_PUBLIC_KEYS", "")  # optional PEM bundle (key rotation)
+JWT_ISSUER = (os.environ.get("JWT_ISSUER") or os.environ.get("FRONTEND_ORIGIN", "https://localhost:8443")).rstrip("/")
+JWT_AUDIENCE = "securelearn-api"
+JWT_ACCESS_TTL_SECONDS = int(os.environ.get("JWT_ACCESS_TTL_SECONDS", "600"))
+JWT_LEEWAY_SECONDS = 10
+REFRESH_COOKIE_NAME = "__Host-refresh_token"
+REFRESH_COOKIE_SECURE = True
+REFRESH_REUSE_GRACE_SECONDS = 30  # a rotated token presented again within this window is a benign retry (D32)
+# Ed25519 key that signs issued transcripts (D36). Separate from the JWT key; prod.py requires it (backend only).
+TRANSCRIPT_SIGNING_KEY = get_secret("TRANSCRIPT_SIGNING_KEY")
+# Optional PEM bundle of retired transcript PUBLIC keys: old PDFs keep verifying after a rotation (docs/ops/key-rotation.md).
+TRANSCRIPT_PREVIOUS_PUBLIC_KEYS = get_secret("TRANSCRIPT_PREVIOUS_PUBLIC_KEYS", "")
+JWT_DENY_AFTER_COMMIT = True  # test.py turns this off: the test transaction never commits
+DEVICE_BINDING_IPV4_PREFIX = 24
+DEVICE_BINDING_IPV6_PREFIX = 56
 
 CSRF_COOKIE_NAME = "sl_csrf"
 CSRF_COOKIE_HTTPONLY = True  # SPA fetches the token from GET /api/v1/csrf/ and keeps it in memory
@@ -162,7 +216,7 @@ CSRF_FAILURE_VIEW = "apps.core.views.csrf_failure"
 
 # --- Passwords (NIST SP 800-63B) ----------------------------------------------
 PASSWORD_HASHERS = [
-    "django.contrib.auth.hashers.Argon2PasswordHasher",  # Argon2id
+    "apps.accounts.hashers.SecureLearnArgon2PasswordHasher",  # Argon2id m=64 MiB, t=3, p=4 (D28)
     "django.contrib.auth.hashers.PBKDF2PasswordHasher",  # verify-only fallback; upgraded on login
 ]
 AUTH_PASSWORD_VALIDATORS = [
@@ -182,6 +236,16 @@ AUTHENTICATION_BACKENDS = ["django.contrib.auth.backends.ModelBackend"]
 LOGIN_LOCKOUT_THRESHOLD = 5
 LOGIN_LOCKOUT_WINDOW_SECONDS = 15 * 60
 LOGIN_CAPTCHA_THRESHOLD = 3
+LOGIN_BACKOFF_BASE_SECONDS = 1  # attempt limiter (D30): wait base * 2**(n-1) s after the n-th failure
+LOGIN_BACKOFF_MAX_SECONDS = 900
+# D30 amendment: 5 failures per IP+account pair and per account (with backoff); the IP-only counter is
+# threshold-only and much higher so one attacker cannot lock a whole NAT'd campus out.
+LOGIN_IP_FAILURE_THRESHOLD = int(os.environ.get("LOGIN_IP_FAILURE_THRESHOLD", "50"))
+RESET_REQUESTS_PER_WINDOW = 5  # per account and per IP+account pair
+RESET_IP_REQUESTS_PER_WINDOW = int(os.environ.get("RESET_IP_REQUESTS_PER_WINDOW", "50"))
+REFRESH_FAILURE_THRESHOLD = 5  # invalid refresh cookies per session family and per IP+family pair
+REFRESH_IP_FAILURE_THRESHOLD = int(os.environ.get("REFRESH_IP_FAILURE_THRESHOLD", "50"))  # IP-only, threshold-only
+RESET_CONFIRM_FAILURE_THRESHOLD = 5  # invalid/expired tokens per IP
 PASSWORD_RESET_TTL_SECONDS = 15 * 60
 MFA_PREAUTH_TTL_SECONDS = 5 * 60  # password passed, second factor pending
 TURNSTILE_SECRET_KEY = get_secret("TURNSTILE_SECRET_KEY")  # Docker secret turnstile_secret_key / Vault
@@ -203,6 +267,10 @@ WEBAUTHN_RP_NAME = "SecureLearn LMS"
 # Public origin of the SPA (WebAuthn origin check, links in emails). No trailing slash.
 FRONTEND_ORIGIN = os.environ.get("FRONTEND_ORIGIN", "https://localhost:8443")
 
+# Demo/test tooling (seed_demo, seed_loadtest, mint_loadtest_sessions) refuses to run unless this is True (D39).
+# True only in dev.py, test.py and demo.py; prod.py hard-codes False (never from the environment).
+DEMO_TOOLS_ENABLED = False
+
 # --- Academic business rules (shared constants) ------------------------------
 GRADE_APPEAL_WINDOW_DAYS = 14
 PASS_MARK = 40
@@ -211,7 +279,7 @@ EXPORT_MASS_ROW_THRESHOLD = 1000  # exports above this raise a "export.mass" sec
 
 # --- Security headers --------------------------------------------------------
 SECURE_CONTENT_TYPE_NOSNIFF = True
-SECURE_REFERRER_POLICY = "same-origin"
+SECURE_REFERRER_POLICY = "no-referrer"  # D27; the SPA overrides per fetch for its own /api/v1 calls
 SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 X_FRAME_OPTIONS = "DENY"
 SECURE_HSTS_SECONDS = 31536000
@@ -242,12 +310,24 @@ TRUSTED_PROXY_IPS = [ipaddress.ip_network(v.strip(), strict=False)
 # --- Request limits ----------------------------------------------------------
 DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024  # 1 MB
 MAX_REQUEST_BODY_BYTES = 1024 * 1024
-FILE_UPLOAD_MAX_MEMORY_SIZE = 0  # no uploads exist
+FILE_UPLOAD_MAX_MEMORY_SIZE = 0  # uploads (WP2) always stream to temp files on the /tmp tmpfs, never into memory
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 1000
+
+# --- Coursework uploads (WP2, D34) ---------------------------------------------------
+# Files live in a Docker volume outside any web root, under a random UUID name with no extension.
+SUBMISSION_UPLOAD_ROOT = Path(os.environ.get("SUBMISSION_UPLOAD_ROOT", BASE_DIR / "var" / "uploads"))
+SUBMISSION_UPLOAD_MAX_BYTES = 10 * 1024 * 1024
+SUBMISSION_UPLOADS_PER_ASSIGNMENT = 5
+UPLOAD_PATH_REGEX = r"^/api/v1/assessment/assignments/[0-9a-f-]{36}/files/$"  # the only route above 1 MB
+UPLOAD_MAX_REQUEST_BODY_BYTES = SUBMISSION_UPLOAD_MAX_BYTES + 256 * 1024  # file + multipart framing
+CLAMAV_HOST = os.environ.get("CLAMAV_HOST", "")  # empty: the scanner is unavailable and files stay PENDING
+CLAMAV_PORT = int(os.environ.get("CLAMAV_PORT", "3310"))
+CLAMAV_TIMEOUT_SECONDS = 60
+AV_SCANNER = "apps.assessment.services.av.ClamdScanner"
 
 # --- DRF ----------------------------------------------------------------------
 REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": ["apps.core.authentication.StrictSessionAuthentication"],
+    "DEFAULT_AUTHENTICATION_CLASSES": ["apps.core.authentication.SessionBoundJWTAuthentication"],
     "DEFAULT_PERMISSION_CLASSES": ["apps.rbac.permissions.ScopedPermission"],  # deny by default
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
@@ -261,7 +341,10 @@ REST_FRAMEWORK = {
         "user": "100/min",
         "auth": "10/min",  # login, MFA verify, password reset (throttle_scope = "auth")
         "export": "10/hour",  # report/data exports
+        "refresh": "30/min",  # POST /auth/refresh/ (RefreshRateThrottle)
         "message": "20/min",  # private messages and forum posts (throttle_scope = "message")
+        "upload": "20/hour",  # coursework uploads (throttle_scope = "upload")
+        "verify": "30/hour",  # public transcript verification (throttle_scope = "verify"), per network prefix
     },
     "DEFAULT_PAGINATION_CLASS": "apps.core.pagination.DefaultPagination",
     "PAGE_SIZE": 25,

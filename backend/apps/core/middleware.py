@@ -8,9 +8,11 @@ import uuid
 
 from django.conf import settings
 from django.http import JsonResponse
+from rest_framework.mixins import ListModelMixin
 
 from .context import reset_context, set_context
 from .db import clear_rls_user, set_rls_user
+from .exceptions import error_body
 
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 
@@ -51,8 +53,14 @@ class RequestIDMiddleware:
         return response
 
 
+def _is_upload_request(request) -> bool:
+    """POST to the coursework upload route (WP2): the only route allowed a body above 1 MB."""
+    return request.method == "POST" and re.fullmatch(settings.UPLOAD_PATH_REGEX, request.path) is not None
+
+
 class BodySizeLimitMiddleware:
-    """Rejects bodies over MAX_REQUEST_BODY_BYTES (1 MB) before they are read."""
+    """Rejects bodies over MAX_REQUEST_BODY_BYTES (1 MB) before they are read. The coursework upload route
+    (POST, UPLOAD_PATH_REGEX) gets UPLOAD_MAX_REQUEST_BODY_BYTES instead (10 MB file plus multipart framing)."""
 
     def __init__(self, get_response):
         self.get_response = get_response
@@ -62,7 +70,8 @@ class BodySizeLimitMiddleware:
             length = int(request.META.get("CONTENT_LENGTH") or 0)
         except ValueError:
             length = 0
-        if length > settings.MAX_REQUEST_BODY_BYTES:
+        limit = settings.UPLOAD_MAX_REQUEST_BODY_BYTES if _is_upload_request(request) else settings.MAX_REQUEST_BODY_BYTES
+        if length > limit:
             return JsonResponse(
                 {"error": {"code": "payload_too_large", "message": "Request body too large.",
                            "request_id": getattr(request, "request_id", None)}},
@@ -91,6 +100,11 @@ class DatabaseUserContextMiddleware:
     """After authentication: put the user id into the log context and the Postgres RLS GUC.
 
     Must run after AuthenticationMiddleware and SessionPolicyMiddleware.
+
+    Connections are persistent (CONN_MAX_AGE) and the GUC is session-scoped, so it is written at the start of
+    EVERY request: the user's id, or empty for an anonymous request (fail closed, even if an earlier request on
+    this connection left a value behind). The anonymous reset only runs on an already open connection, so it
+    never opens one. It is cleared again afterwards.
     """
 
     def __init__(self, get_response):
@@ -102,9 +116,43 @@ class DatabaseUserContextMiddleware:
         token = set_context(user_id=user_id)
         if user_id:
             set_rls_user(user_id)
+        else:
+            clear_rls_user()
         try:
             return self.get_response(request)
         finally:
-            if user_id:
-                clear_rls_user()
+            clear_rls_user()
             reset_context(token)
+
+
+class QueryParamAllowlistMiddleware:
+    """Rejects query parameters a view does not declare, and repeated parameters (D31, M05-02).
+
+    Views declare ``allowed_query_params``; list views also accept ``page`` and ``page_size``.
+    Runs before authentication on purpose: the answer depends only on the URL and leaks nothing.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        return self.get_response(request)
+
+    def process_view(self, request, view_func, view_args, view_kwargs):
+        if not request.path.startswith("/api/"):
+            return None
+        cls = getattr(view_func, "cls", None) or getattr(view_func, "view_class", None)
+        allowed = set(getattr(cls, "allowed_query_params", ()))
+        if (isinstance(cls, type) and issubclass(cls, ListModelMixin)) or getattr(cls, "paginated", False):
+            allowed |= {"page", "page_size"}
+        problems = {}
+        for key in request.GET:
+            if key not in allowed:
+                problems[key] = ["Unknown query parameter."]
+            elif len(request.GET.getlist(key)) > 1:
+                problems[key] = ["Repeated query parameter."]
+        if problems:
+            return JsonResponse(
+                error_body("validation_error", "Invalid input.", getattr(request, "request_id", None), problems),
+                status=400)
+        return None

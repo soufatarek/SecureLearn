@@ -1,6 +1,6 @@
 """Permission catalogue and role -> permission matrix. Single source of truth. FROZEN.
 
-Changing this file is a security decision: it goes through the architect, then
+Changing this file is a security decision: it goes through design review, then
 ``manage.py sync_rbac`` (or the next deploy's migrate + sync) applies it.
 
 Scope semantics of a permission code are encoded in its suffix:
@@ -194,7 +194,8 @@ def validate_catalogue() -> None:
         resource, _, action = code.partition(".")
         if not resource or not action:
             raise ValueError(f"bad permission code {code!r}")
-    assert set(ROLE_PERMISSIONS) == set(ROLES) == set(ROLE_ALLOWED_SCOPES)
+    if not (set(ROLE_PERMISSIONS) == set(ROLES) == set(ROLE_ALLOWED_SCOPES)):
+        raise ValueError("ROLE_PERMISSIONS, ROLES and ROLE_ALLOWED_SCOPES must list the same roles")
 
 
 def sync_catalogue(Role, Permission, RolePermission) -> dict[str, int]:

@@ -187,3 +187,22 @@ def test_no_recent_term_aborts(world):
     with pytest.raises(RetentionAborted):
         apply_retention()
     assert_aborted_untouched(users)
+
+
+def test_anonymisation_strips_session_fingerprints_and_retention_prunes_refresh_tokens(world):
+    from apps.accounts.models import RefreshToken, UserSession
+    from apps.accounts.services.sessions import issue_tokens
+
+    old = graduate(world, "fp@example.org", 7)
+    dead = UserSession.objects.create(user=old, session_key_hash="d" * 64, device_hash="h" * 64, ua_family="chrome/windows",
+                                      ip="203.0.113.5", expires_at=timezone.now() - datetime.timedelta(days=3))
+    issue_tokens(dead, generation=0)
+    live_user = world.student
+    live = UserSession.objects.create(user=live_user, session_key_hash="e" * 64,
+                                      expires_at=timezone.now() + datetime.timedelta(hours=1))
+    issue_tokens(live, generation=0)
+    assert apply_retention() == 1
+    dead.refresh_from_db()
+    assert dead.ip is None and dead.ua_family == "" and dead.device_hash == ""
+    assert not RefreshToken.objects.filter(session=dead).exists()  # expired family pruned
+    assert RefreshToken.objects.filter(session=live).exists()  # live family untouched

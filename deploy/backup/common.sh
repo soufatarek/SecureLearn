@@ -12,7 +12,16 @@ case "$RETENTION_DAYS" in ''|*[!0-9]*) echo "RETENTION_DAYS must be a number" >&
 mkdir -p "$BACKUP_DIR"/dumps "$BACKUP_DIR"/base "$BACKUP_DIR"/wal
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }   # never log data or key material
 dc() { (cd "$COMPOSE_DIR" && docker compose -p "$COMPOSE_PROJECT" "$@"); }
-encrypt() { gpg --batch --yes --trust-model always --encrypt --recipient "$GPG_RECIPIENT" "$@"; }
+# record_backup KIND STATUS [SHA256]: write the outcome to the audit log (CISO dashboard, D38). A failure to record
+# must never fail or mask the backup itself, so it only warns.
+record_backup() {
+  dc exec -T backend python manage.py record_backup_event --kind "$1" --status "$2" ${3:+--sha256 "$3"} >/dev/null \
+    || log "WARNING could not record backup event"
+}
+# The symmetric cipher is pinned to AES-256 (SRS M09-02) instead of left to the recipient key's preferences.
+# restore.sh refuses any backup whose DECRYPTION_INFO lines do not all report cipher 9 (AES256). (Digest algorithms
+# only matter for signatures; sign_file below pins SHA512 there.)
+encrypt() { gpg --batch --yes --trust-model always --cipher-algo AES256 --encrypt --recipient "$GPG_RECIPIENT" "$@"; }
 # replicate FILE...: copy to the offline drive and the off-site target when configured.
 replicate() {
   if [ -n "${OFFLINE_DIR:-}" ] && mountpoint -q "$OFFLINE_DIR"; then
@@ -23,6 +32,23 @@ replicate() {
   if [ -n "${OFFSITE_RSYNC:-}" ]; then
     rsync -a --chmod=F600 -e "ssh -o BatchMode=yes" "$@" "$OFFSITE_RSYNC"/ && log "copied off site"
   fi
+}
+# replicate_warm FILE...: copy to the MinIO warm tier (Object Lock COMPLIANCE, D44) with the least-privilege
+# backup-writer key, through the one-shot mc-backup container. WARM_TIER=1 enables it. Returns the upload status so
+# the caller can fail the systemd unit without hiding a good local backup. The run is bounded: `timeout` (WARM_TIMEOUT
+# seconds, default 3600, then SIGKILL after 60 s) and a named container that is force-removed if it had to be killed.
+replicate_warm() {
+  if [ "${WARM_TIER:-0}" != 1 ]; then log "warm tier disabled"; return 0; fi
+  local rels=() f rc=0 name="mc-backup-$$"
+  for f in "$@"; do rels+=("${f#"$BACKUP_DIR"/}"); done
+  (cd "$COMPOSE_DIR" && timeout --kill-after=60 "${WARM_TIMEOUT:-3600}" docker compose -p "$COMPOSE_PROJECT" \
+    run --rm -T --name "$name" -v "$BACKUP_DIR:/backup:ro" mc-backup put "${rels[@]}") || rc=$?
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+    log "ERROR warm tier upload timed out"
+    docker rm -f "$name" >/dev/null 2>&1 || true
+  fi
+  if [ "$rc" -eq 0 ]; then log "copied to warm tier (object lock)"; else log "ERROR warm tier upload failed"; fi
+  return "$rc"
 }
 # Backup signing (detached signatures on the dumps). BACKUP_SIGNING_KEY: fingerprint of the signing key whose
 # PRIVATE half lives on the backup host (used by pg-dump-nightly.sh). BACKUP_SIGNER_FPR: the fingerprint restore.sh

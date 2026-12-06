@@ -1,0 +1,2 @@
+{{- /* KV v2 path secret/securelearn/jwt; optional field "previous_public_keys" = PEM bundle of retired Ed25519 PUBLIC keys; empty when absent */ -}}
+{{- with secret "secret/data/securelearn/jwt" -}}{{ or .Data.data.previous_public_keys "" }}{{- end -}}

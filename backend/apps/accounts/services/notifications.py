@@ -32,6 +32,16 @@ KINDS = {
         "A multi-factor authentication method was added to or removed from your account. If "
         "you did not do this, change your password and contact the service desk.",
     ),
+    "recovery_codes_generated": (
+        "New SecureLearn recovery codes were generated",
+        "A new set of multi-factor recovery codes was generated for your account and the old ones "
+        "no longer work. If you did not do this, change your password and contact the service desk.",
+    ),
+    "recovery_code_used": (
+        "A SecureLearn recovery code was used to sign in",
+        "One of your multi-factor recovery codes was used to sign in to your account. If this was "
+        "not you, change your password now, generate new codes and contact the service desk.",
+    ),
 }
 
 

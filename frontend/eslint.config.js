@@ -5,7 +5,7 @@ import globals from 'globals'
 import tseslint from 'typescript-eslint'
 
 const NO_RAW_HTML = 'Raw HTML sinks are banned. Render text, or use <SafeHtml> for sanitised rich text.'
-const NO_STORAGE = 'No web storage: the session lives in an HttpOnly cookie; keep state in memory.'
+const NO_STORAGE = 'No web storage: the session and refresh token live in HttpOnly cookies and the access token in memory; keep state in memory.'
 
 export default tseslint.config(
   { ignores: ['dist', 'node_modules'] },

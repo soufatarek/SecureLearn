@@ -45,6 +45,12 @@ git clone <repo> /opt/securelearn && cd /opt/securelearn
 sh deploy/scripts/init-secrets.sh          # LOCAL/TEST ONLY: random secrets, dev CA, Turnstile TEST secret
 ```
 
+`init-secrets.sh` creates every file the Compose `secrets:` block names, including `jwt_signing_key` and
+`transcript_signing_key` (two different Ed25519 keys; `prod.py` refuses a transcript key equal to the JWT key) and the
+empty `jwt_previous_public_keys` / `transcript_previous_public_keys` rotation bundles. Only the backend mounts the
+transcript signing key; `worker` and `migrate` mount the JWT key but not the transcript key (they set
+`REQUIRE_TRANSCRIPT_SIGNING_KEY=false`).
+
 Production secrets come from Vault Agent instead (`docs/ops/vault.md`); do not use the generated
 `secrets/` directory in production.
 
@@ -53,7 +59,7 @@ cp .env.example .env     # non-secret overrides: DJANGO_ALLOWED_HOSTS, DJANGO_CS
 # Production also needs TURNSTILE_SITE_KEY and TURNSTILE_EXPECTED_HOSTNAMES in .env (see Turnstile below),
 # and WEBAUTHN_RP_ID (public hostname) and FRONTEND_ORIGIN (https://<public hostname>); production settings refuse localhost.
 # Changing WEBAUTHN_RP_ID later invalidates passkeys registered under the old RP ID.
-docker compose -f docker-compose.yml -f deploy/compose/prod.yml --profile waf --profile edge up -d --build
+docker compose -f docker-compose.yml -f deploy/compose/prod.yml --profile waf --profile edge --profile storage up -d --build
 docker compose exec backend python manage.py check --deploy
 BOOTSTRAP_PASSWORD='<12+ chars>' docker compose run --rm migrate python manage.py bootstrap_sysadmin --email admin@example.org
 ```
@@ -82,8 +88,9 @@ command line in `docker-compose.yml`:
 
 * `pgaudit.log = ddl, role`: every DDL statement and privilege/role change.
 * `pgaudit.role = pgaudit_auditor` (object auditing): `deploy/postgres/pgaudit-grants.sql` grants that role
-  on the sensitive tables (`user_profiles, mfa_factors, sessions, password_resets, questions, grades,
-  grade_history, audit_logs, data_subject_requests, submissions, quiz_attempts, messages, user_roles`), so
+  on the sensitive tables (`user_profiles, mfa_factors, sessions, refresh_tokens, password_resets, questions, grades,
+  grade_history, audit_logs, data_subject_requests, submissions, submission_files, quiz_attempts, messages,
+  user_roles, mfa_recovery_codes, issued_transcripts`), so
   **reads and writes of those tables are logged**. The one-shot service `pgaudit-grants` re-applies it after each
   migration run (idempotent; tables that do not exist yet are skipped).
 * `pgaudit.log_parameter = off`: bound values (personal data) are never written to the log.
@@ -110,6 +117,30 @@ target and path:
   as `' OR 1=1 --`, `<script>...</script>` or `../../etc/passwd`, is still refused with HTTP 403.
 * `10004`: adds `cf_connecting_ip=<address>` to scored requests from cloudflared. ModSecurity's own `client_ip`
   remains the TCP peer, so use this value to identify the client.
+* `10005`, `10006`: `multipart/form-data` (Content-Type compared lower-cased) is refused with HTTP 415 everywhere except a
+  POST to the coursework upload route (`/api/v1/assessment/assignments/<id>/files/`). `MODSEC_REQ_BODY_LIMIT` is 11 MiB so that route can carry a
+  10 MiB file, while `MODSEC_REQ_BODY_NOFILES_LIMIT` keeps every non-file body at 1 MiB. Before shipping, test a PDF, a DOCX
+  and a ZIP upload through `--profile waf`; if a CRS rule gives a false positive, add a narrow exclusion (rule id plus
+  that path) and never disable the `MULTIPART_STRICT_ERROR` checks.
+
+### Coursework uploads and ClamAV (WP2)
+
+* Files are stored in the `uploads` volume (`/var/lib/securelearn/uploads`, mode 0700, owner uid 10001), mounted in
+  `backend` and `worker` only. nginx never serves them: downloads go through the authorised API endpoint.
+* ClamAV is two services. `clamav` (clamd, pinned image tag) needs about 1.5 to 3 GB RAM and sits on the internal `scan`
+  network with the worker only: it has no internet route. `freshclam` downloads signatures into the shared `clamav_db`
+  volume from its own outbound network `clamav_updates` (`database.clamav.net:443`, see the egress allow-list; pass both
+  subnets in `EGRESS_SUBNET`). The first start downloads signatures (minutes). Until clamd is healthy, uploads stay
+  `PENDING` and cannot be downloaded (fail closed); the worker retries with backoff and a beat task re-queues stragglers
+  every 10 minutes (`assessment.rescan_pending`). After an outage run `python manage.py rescan_pending_uploads`, which
+  also moves orphaned files (stored but never recorded, older than 1 hour) to `orphans/` (read-only, never deleted).
+* Folders in the volume: `files/` (PENDING), `clean/` (moved there only by the scan worker; the only folder downloads
+  read), `quarantine/` (INFECTED), `orphans/`, `tmp/`. Do not move files between them by hand.
+* Watch the worker log and SIEM for `upload.malware`; infected files move to `quarantine/` (read-only) and are never served.
+  Alert on `upload.clean_without_file`: a row says CLEAN but the worker never promoted the file (status changed outside
+  the scanner, or the file was removed). The download refuses it.
+* Non-prod only: `EICAR` test files are detected by clamd. Create them inside a container, because Windows Defender
+  quarantines the file on the host.
 
 **What the audit log contains.** Parts `AHZ` omit request and response headers and bodies, but part `H` records
 `Matched Data` for each rule that fires, including a fragment of the inspected value. That is why rules `10001` and
@@ -119,6 +150,29 @@ including the query string.
 
 Production overlay sets `PROXY_SSL_VERIFY=on`; mount the Origin CA and set
 `PROXY_SSL_CA_CERT_FILE`.
+
+### Demo deployment status
+
+The live site (securelearn.online) is a coursework demo, not a production service: every user on it has an e-mail ending
+`@demo.securelearn.invalid` and no real person's data is held. That is exactly what lets the demo tools run there. The
+guard (`apps/core/demo_guard.py`) refuses the moment a user with any other e-mail exists, so the first real registration
+switches the demo tooling off permanently, and `config.settings.demo` also refuses any public `ALLOWED_HOSTS` or
+`CSRF_TRUSTED_ORIGINS`. Any `SERVICE:demo-seed` audit row after the recorded seeding date is a Critical SIEM event
+(`docs/ops/logging-siem.md`). The live stack's `.env` carries the public hostname, so seeding it needs the local values
+pinned explicitly; do not do that on a deployment that real users will use.
+
+### Load test and demo tooling (local only)
+
+`deploy/compose/loadtest.yml` is a separate Compose project (`securelearn-loadtest`: own containers, networks with
+their own subnets 172.31.240 to 246, volumes, image tags and host port 127.0.0.1:9443) that runs on the same host
+beside the live stack without touching it. Its secrets come only from `./secrets-loadtest`
+(`sh deploy/scripts/init-secrets.sh secrets-loadtest`; git- and docker-ignored), never the live `./secrets`, and the
+profiled services (waf, cloudflared, mailpit, vault-agent, loki, promtail, test) are disabled in it, so no `--profile` flag
+can attach it to the live tunnel. It runs under `config.settings.demo` with higher nginx and DRF rate limits
+and adds the `k6` service (profile `loadtest`). `config.settings.demo` is production settings plus demo tooling and refuses to
+load unless `FRONTEND_ORIGIN` is `localhost` or `127.0.0.1`; `seed_demo`, `seed_loadtest` and `mint_loadtest_sessions`
+check the same. Never combine this overlay with `deploy/compose/prod.yml` or point it at the live site; never run `down -v` without `-p securelearn-loadtest`.
+Procedure: `loadtest/README.md`.
 
 ### Cloudflare Tunnel (profile `edge`)
 
@@ -169,7 +223,7 @@ While `deploy/compose/mailcatcher.yml` is active, add it to every compose comman
 are recreated without it and mail stops being caught:
 
 ```sh
-docker compose -f docker-compose.yml -f deploy/compose/prod.yml -f deploy/compose/mailcatcher.yml   --profile waf --profile edge --profile mail up -d
+docker compose -f docker-compose.yml -f deploy/compose/prod.yml -f deploy/compose/mailcatcher.yml   --profile waf --profile edge --profile storage --profile mail up -d
 ```
 
 To remove it once a TLS relay is configured: set the real `EMAIL_*` settings, recreate `backend` and `worker`
@@ -180,7 +234,7 @@ without the overlay (the same command without `-f deploy/compose/mailcatcher.yml
 
 1. CI must be green (`CI gate`). Dependabot PRs follow the same path.
 2. Take an out-of-cycle backup: `deploy/backup/pg-dump-nightly.sh`.
-3. `git pull && docker compose -f docker-compose.yml -f deploy/compose/prod.yml --profile waf --profile edge up -d --build`.
+3. `git pull && docker compose -f docker-compose.yml -f deploy/compose/prod.yml --profile waf --profile edge --profile storage up -d --build`.
 4. Smoke test: `/api/v1/health/`, login as a test user, `manage.py check --deploy`, `manage.py verify_audit_chain`.
 5. Rollback: check out the previous tag and re-run step 3. Migrations are forward-only: if a migration must be undone,
    restore the pre-deploy backup (`docs/ops/backup-restore.md`) rather than hand-editing the schema.
@@ -194,5 +248,23 @@ outside `apps/core`/migrations, `mark_safe`, `dangerouslySetInnerHTML`, web stor
 --audit-level=high`, Gitleaks, Trivy (three images + IaC), OWASP ZAP baseline against the compose stack. The job
 `CI gate` aggregates all of them: mark it as the **required status check** in branch protection (also require a
 review and linear history, and disable force pushes).
+
+Database connections are persistent: `DB_CONN_MAX_AGE` (seconds, default 60, allowed 0 to 3600; 0 means one connection per
+request) with `CONN_HEALTH_CHECKS` on. Each gunicorn thread keeps at most one connection per alias (`default`, `audit`), so
+8 workers x 2 threads use up to 32 Postgres connections plus the worker's; keep `max_connections` (default 100) above that.
+The RLS user (`app.current_user_id`) is session-scoped, so `DatabaseUserContextMiddleware` sets it, or clears it for anonymous
+requests, at the start of every request and clears it afterwards (test `test_middleware_resets_a_stale_rls_guc_for_anonymous_requests`).
+Measured effect: `docs/evidence/loadtest/2026-12-06/RESULTS.md`.
+
+The connection budget assumes `GUNICORN_THREADS=2` (8 workers x 2 threads x 2 aliases + the Celery worker is about 40 of the
+default `max_connections` 100); raise `max_connections` if you raise the thread count. Django checks connection age only at
+request start and finish, so an idle thread keeps its connection until the gunicorn worker is recycled (`max_requests=2000`);
+`DB_CONN_MAX_AGE` is not a hard lifetime. If the app is ever served via ASGI, set `DB_CONN_MAX_AGE=0` (persistent connections
+are not safe there).
+
+Persistent connections keep the credentials and role settings they authenticated with. After rotating the `lms_app` password,
+or in an incident running `ALTER ROLE lms_app NOLOGIN` or `ALTER ROLE lms_app SET ...`, restart the backend and worker
+containers (or run `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'lms_app';`), otherwise existing
+sessions continue with the old password and settings.
 
 Database: the `lms_app` role has `idle_in_transaction_session_timeout = 60s` (set in `deploy/postgres/init/01-roles.sh`; on an existing volume run `ALTER ROLE lms_app SET idle_in_transaction_session_timeout = '60s';` once) so a stalled request cannot hold row locks indefinitely.

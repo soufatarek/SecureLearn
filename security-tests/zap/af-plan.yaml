@@ -1,0 +1,86 @@
+# ZAP Automation Framework plan (WP6, DAST-01): authenticated active scan of the SecureLearn API.
+# Run by security-tests/run_dast.sh inside the pinned ghcr.io/zaproxy/zaproxy image on the Docker network of nginx.
+# The three ${...} placeholders below are NOT expanded by ZAP inside replacer rules (verified): zap/get_auth.py renders this file
+# into out/af-plan.yaml with the values of the signed-in session, and ZAP runs the rendered copy (git-ignored, deleted after the run).
+env:
+  contexts:
+    - name: securelearn-api
+      urls:
+        - https://nginx:8443/
+      includePaths:
+        - https://nginx:8443/api/v1/.*
+      excludePaths:
+        # Rotation or revocation would trip reuse detection / end the session and with it the scan.
+        - https://nginx:8443/api/v1/auth/logout/.*
+        - https://nginx:8443/api/v1/auth/refresh/.*
+        - https://nginx:8443/api/v1/auth/sessions/.*
+        - https://nginx:8443/api/v1/auth/password/.*
+        - https://nginx:8443/api/v1/auth/mfa/.*
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: true
+jobs:
+  - type: replacer
+    parameters:
+      deleteAllRules: true
+    rules:
+      - description: Bearer access token
+        matchType: req_header
+        matchString: Authorization
+        matchRegex: false
+        replacementString: "${ZAP_AUTH_HEADER}"
+      - description: Session and refresh cookies
+        matchType: req_header
+        matchString: Cookie
+        matchRegex: false
+        replacementString: "${ZAP_COOKIE}"
+      - description: CSRF token
+        matchType: req_header
+        matchString: X-CSRFToken
+        matchRegex: false
+        replacementString: "${ZAP_CSRF}"
+      - description: Same-origin Origin header (Django CSRF origin check)
+        matchType: req_header
+        matchString: Origin
+        matchRegex: false
+        replacementString: https://localhost:8443
+      - description: Host header the Django allow-list accepts
+        matchType: req_header
+        matchString: Host
+        matchRegex: false
+        replacementString: localhost:8443
+      - description: Device binding pins the browser family
+        matchType: req_header
+        matchString: User-Agent
+        matchRegex: false
+        replacementString: SecureLearn-DAST/1.0
+  - type: openapi
+    parameters:
+      apiFile: /zap/wrk/openapi.yaml
+      targetUrl: https://nginx:8443
+      context: securelearn-api
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 5
+  - type: activeScan
+    parameters:
+      context: securelearn-api
+      policy: Default Policy
+      maxRuleDurationInMins: 5
+      maxScanDurationInMins: 60
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 5
+  - type: report
+    parameters:
+      template: traditional-html
+      reportDir: /zap/wrk/out
+      reportFile: zap-report
+      reportTitle: SecureLearn authenticated active scan
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk/out
+      reportFile: zap-report
+      reportTitle: SecureLearn authenticated active scan

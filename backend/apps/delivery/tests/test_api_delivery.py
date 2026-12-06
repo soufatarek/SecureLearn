@@ -198,7 +198,9 @@ def test_students_cannot_write_items(world, client_for, mod):
 def test_course_announcements(world, client_for):
     url = f"{B}/offerings/{world.offering_cs.pk}/announcements/"
     assert client_for(world.student).post(url, {"body_sanitised": "x"}).status_code == 403
-    res = client_for(world.instructor_cs).post(url, {"body_sanitised": XSS, "author": str(world.student.pk)})
+    assert client_for(world.instructor_cs).post(
+        url, {"body_sanitised": "x", "author": str(world.student.pk)}).status_code == 400  # D31
+    res = client_for(world.instructor_cs).post(url, {"body_sanitised": XSS})
     assert res.status_code == 201
     assert_clean(res.json()["body_sanitised"])
     assert Announcement.objects.get(pk=res.json()["id"]).author == world.instructor_cs  # R-OWNER
@@ -219,7 +221,9 @@ def test_empty_after_sanitising_is_rejected(world, client_for):
 # ---------------------------------------------------------------- forum
 def test_forum_post_xss_sanitised_and_author_from_session(world, client_for):
     url = f"{B}/offerings/{world.offering_cs.pk}/forum/"
-    res = client_for(world.student).post(url, {"body_sanitised": XSS, "author_id": str(world.instructor_cs.pk)})
+    assert client_for(world.student).post(
+        url, {"body_sanitised": "x", "author_id": str(world.instructor_cs.pk)}).status_code == 400  # D31
+    res = client_for(world.student).post(url, {"body_sanitised": XSS})
     assert res.status_code == 201
     assert_clean(res.json()["body_sanitised"])
     post = ForumPost.objects.get(pk=res.json()["id"])
@@ -265,8 +269,9 @@ def test_forum_delete_rules(world, client_for):
 # ---------------------------------------------------------------- messages
 def test_message_send_and_boxes(world, client_for):
     sender, other = client_for(world.student), client_for(world.instructor_cs)
-    res = sender.post(f"{B}/messages/", {"recipient_id": str(world.instructor_cs.pk), "body": XSS,
-                                        "author_id": str(world.hod_cs.pk)})
+    assert sender.post(f"{B}/messages/", {"recipient_id": str(world.instructor_cs.pk), "body": "x",
+                                          "author_id": str(world.hod_cs.pk)}).status_code == 400  # D31
+    res = sender.post(f"{B}/messages/", {"recipient_id": str(world.instructor_cs.pk), "body": XSS})
     assert res.status_code == 201
     assert_clean(res.json()["body_sanitised"])
     assert Message.objects.get(pk=res.json()["id"]).author == world.student

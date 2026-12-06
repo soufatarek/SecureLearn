@@ -1,11 +1,12 @@
 """Audit viewer serializers (WP6). Read-only: nothing here is ever used to write."""
 
 from rest_framework import serializers
+from apps.core.serializers import StrictModelSerializer, StrictSerializer
 
 from .models import AuditLog, Outcome
 
 
-class AuditLogSerializer(serializers.ModelSerializer):
+class AuditLogSerializer(StrictModelSerializer):
     actor_id = serializers.UUIDField(read_only=True)
 
     class Meta:
@@ -15,7 +16,7 @@ class AuditLogSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class AuditFilterSerializer(serializers.Serializer):
+class AuditFilterSerializer(StrictSerializer):
     actor = serializers.UUIDField(required=False)
     action = serializers.CharField(required=False, max_length=100)  # prefix match
     outcome = serializers.ChoiceField(choices=Outcome.choices, required=False)

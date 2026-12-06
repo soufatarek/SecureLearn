@@ -27,7 +27,9 @@ work=""; toc=""; toc_restore=""
 # The filtered TOC (object names only) goes to /tmp/$ctoc inside the postgres container. Only the bare name
 # is passed as an argument, because Git Bash on Windows rewrites arguments that start with "/".
 ctoc="securelearn-restore-$$.list"
+ok=0; track=0   # track=1 in scratch (restore-test) mode; ok=1 only after verification finished (D38)
 cleanup() {
+  if [ "$track" = 1 ] && [ "$ok" != 1 ]; then record_backup restore_test failed; fi
   [ -z "$work" ] || rm -rf "$work"
   [ -z "$toc" ] && return 0   # refused before pass 1: nothing was created in the container
   rm -f "$toc" "$toc_restore"
@@ -43,7 +45,7 @@ dump="$work/dump.gpg"
 verify_backup_sig "$dump" "$(basename -- "$orig")" || exit 5
 case "$mode" in
   --production-empty) db=securelearn ;;
-  scratch|--keep) db=securelearn_restore_test ;;
+  scratch|--keep) db=securelearn_restore_test; track=1 ;;
   *) echo "unknown mode" >&2; exit 2 ;;
 esac
 psql_in() {
@@ -53,7 +55,29 @@ psql_in() {
 # Pass 1 (before touching any database): decrypt and read the table of contents. The container side drains
 # stdin after "pg_restore -l" so gpg always reaches the end of the file and checks its integrity (MDC).
 toc="$(mktemp)"; toc_restore="$(mktemp)"
-gpg --batch --decrypt -- "$dump" | dc exec -T postgres sh -c 'pg_restore -l && cat >/dev/null' > "$toc"
+# --status-fd 2 puts machine-readable status lines (no data, no key material) on stderr; they are captured so the
+# cipher can be checked. The dump is the private copy made above, so pass 2 below reads the very same bytes.
+gpg_status="$work/gpg.status"
+gpg_rc=0
+gpg --batch --status-fd 2 --decrypt -- "$dump" 2>"$gpg_status" | dc exec -T postgres sh -c 'pg_restore -l && cat >/dev/null' > "$toc" || gpg_rc=$?
+# gpg's own diagnostics (everything that is not a [GNUPG:] status line: missing key, bad passphrase, corrupt file)
+# are shown on failure; they hold key ids and messages, never data.
+if [ "$gpg_rc" -ne 0 ]; then
+  echo "REFUSING: decrypting $(basename -- "$orig") failed (exit $gpg_rc)" >&2
+  grep -v '^\[GNUPG:\]' "$gpg_status" >&2 || true
+  exit 1
+fi
+# M09-02: only AES-256 backups are restored. "[GNUPG:] DECRYPTION_INFO <mdc> <cipher>": cipher 9 = AES256 (this
+# matches both the CFB+MDC and the AEAD forms). At least one such line must exist and EVERY one must be cipher 9.
+# Nothing has touched a database yet, so refusing here is safe.
+info_total="$(grep -c '^\[GNUPG:\] DECRYPTION_INFO ' "$gpg_status" || true)"
+info_aes="$(grep -Ec '^\[GNUPG:\] DECRYPTION_INFO [0-9]+ 9( |$)' "$gpg_status" || true)"
+if [ "${info_total:-0}" -lt 1 ] || [ "$info_total" != "$info_aes" ]; then
+  echo "REFUSING: $(basename -- "$orig") was not encrypted with AES256 only (DECRYPTION_INFO lines: $info_total, AES256: $info_aes)" >&2
+  grep -v '^\[GNUPG:\]' "$gpg_status" >&2 || true
+  exit 1
+fi
+log "cipher check OK: AES256"
 # TOC lines: "2; 3079 16391 EXTENSION - pgaudit" and "3857; 0 0 COMMENT - EXTENSION pgaudit".
 exts="$(awk '$4 == "EXTENSION" { print $6 }' "$toc")"
 for e in $exts; do
@@ -89,4 +113,7 @@ if [ "$db" != securelearn ] && [ "$mode" != "--keep" ]; then
   psql_in -d postgres -c "DROP DATABASE $db"
   log "scratch database dropped"
 fi
+# The per-term restore test (scratch database, verification passed) is what the dashboard tracks (D38); any earlier
+# exit in scratch mode is recorded as failed by cleanup().
+if [ "$track" = 1 ]; then ok=1; record_backup restore_test ok; fi
 log "restore verification finished"

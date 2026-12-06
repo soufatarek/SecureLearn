@@ -1,4 +1,4 @@
-"""Regression tests for issues found in the architect's cross-package security review.
+"""Regression tests for issues found in the cross-package security review.
 
 F1 conflict of interest: a person who is both a student and staff (design: "a PhD student who also
    teaches") must never grade, approve, publish, decide on or mark their OWN record.

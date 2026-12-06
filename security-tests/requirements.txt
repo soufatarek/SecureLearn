@@ -1,0 +1,5 @@
+pytest==9.2.0
+requests==2.34.2
+pyotp==2.12.4
+PyJWT==2.15.1
+cryptography==51.0.1

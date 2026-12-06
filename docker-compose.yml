@@ -11,11 +11,21 @@
 #   mail     LOCAL ONLY Mailpit catcher: EMAIL_HOST=mailpit EMAIL_PORT=1025 EMAIL_USE_TLS=false docker compose --profile mail up -d
 #            then read security emails at http://localhost:8025
 #   test     backend tests on PostgreSQL
+#   storage  MinIO warm tier + one-shot minio-init (Object Lock COMPLIANCE 30 d bucket for backups, D44, WP7c); the host
+#            backup scripts also use the `backup` profile service mc-backup through `docker compose run`
+#
+# Internal transport (D42): Redis is TLS 1.3 only (plain port off, uid 999); nginx -> backend is mTLS 1.3 (client
+# certificate from the internal service CA, gunicorn CERT_REQUIRED); Postgres is verify-full with its own CA.
+# Certificates: sh deploy/scripts/gen-internal-certs.sh (called by init-secrets.sh); ca.key is never mounted.
 #
 # Networks: edge (fixed 172.31.250.0/24: nginx, waf, cloudflared) -> app (internal:
-# nginx/waf<->backend) -> data (internal, no internet route: backend/worker<->postgres/redis).
-# "egress" gives the backend/worker outbound access for HIBP, SMTP and Turnstile only; restrict
-# it with the host egress allow-list (deploy/hardening/egress-allowlist.sh). No database or Redis
+# nginx/waf<->backend) -> data (internal, no internet route: backend/worker<->postgres/redis);
+# scan (internal: worker<->clamd only, the backend is not on it); storage (internal: minio, minio-init and mc-backup only;
+# backend, worker and nginx are not on it, no published port).
+# "egress" gives the backend/worker outbound access for HIBP, SMTP and Turnstile only. The freshclam container
+# (ClamAV signature updates, database.clamav.net) has its own outbound network "clamav_updates"; clamd itself has no
+# internet route. Restrict both outbound networks with the host egress allow-list
+# (deploy/hardening/egress-allowlist.sh, EGRESS_SUBNET takes both subnets). No database or Redis
 # port is published. The fixed edge addresses of cloudflared (.2) and waf (.3) are the only peers
 # nginx trusts for CF-Connecting-IP (deploy/nginx/nginx.conf).
 
@@ -38,6 +48,8 @@ x-backend-env: &backend-env
   DB_SSLMODE: ${DB_SSLMODE:-verify-full}       # certificate chain AND hostname ("postgres") are verified
   DB_SSLROOTCERT: /run/secrets/pg_ca_cert
   REDIS_HOST: redis
+  REDIS_TLS: "true"                                 # D42: rediss:// verified against the internal CA and hostname
+  REDIS_TLS_CA_FILE: /run/secrets/internal_ca_cert
   TRUSTED_PROXY_IPS: 172.31.251.4          # nginx on the app network; keep in sync with its ipv4_address
   GUNICORN_FORWARDED_ALLOW_IPS: 172.31.251.4
   FIELD_ENCRYPTION_ACTIVE_KEY: ${FIELD_ENCRYPTION_ACTIVE_KEY:-k1}
@@ -53,15 +65,24 @@ x-backend-env: &backend-env
   # WebAuthn relying party and public origin (reset links). Local defaults; prod.yml requires real values.
   WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-localhost}
   FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-https://localhost:8443}
+  SUBMISSION_UPLOAD_ROOT: /var/lib/securelearn/uploads   # coursework files (WP2): the `uploads` volume, outside any web root
+  # prod settings refuse to load without it. Only the worker is on the internal `scan` network, so only the worker
+  # can actually reach clamd; the backend never scans.
+  CLAMAV_HOST: clamav
   ALLOW_LOCALHOST_ORIGIN: "true"   # LOCAL ONLY: accepts localhost RP ID/origin; deploy/compose/prod.yml forces false
 
 x-backend-secrets: &backend-secrets
   - db_app_password
   - pg_ca_cert
   - redis_password
+  - internal_ca_cert
   - django_secret_key
   - field_encryption_keys
   - turnstile_secret_key
+  - jwt_signing_key
+  - jwt_previous_public_keys
+  - transcript_previous_public_keys
+  - transcript_signing_key   # Ed25519 key that signs issued transcripts (D36): the backend only, see worker/migrate
 
 services:
   postgres:
@@ -143,16 +164,17 @@ services:
       retries: 20
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     <<: *hardening
+    user: "999:1000"            # not root: the image entrypoint only drops privileges when $1 is redis-server
     cap_drop: [ALL]
-    cap_add: [SETUID, SETGID]   # entrypoint drops to the redis user
-    command: ["sh", "-c", "exec redis-server --requirepass \"$$(cat /run/secrets/redis_password)\" --save '' --appendonly no --protected-mode yes"]
-    secrets: [redis_password]
-    tmpfs: [/data]
+    # TLS 1.3 only on 6379 (D42); the plaintext port is off. Clients are authenticated by the password, not a client cert.
+    command: ["sh", "-c", "pw=\"$$(cat /run/secrets/redis_password)\"; [ -n \"$$pw\" ] || { echo redis_password is empty >&2; exit 1; }; exec redis-server --port 0 --tls-port 6379 --tls-cert-file /run/secrets/redis_tls_cert --tls-key-file /run/secrets/redis_tls_key --tls-ca-cert-file /run/secrets/internal_ca_cert --tls-auth-clients no --tls-protocols TLSv1.3 --requirepass \"$$pw\" --save '' --appendonly no --protected-mode yes"]
+    secrets: [redis_password, internal_ca_cert, redis_tls_cert, redis_tls_key]
+    tmpfs: ["/data:uid=999,gid=1000,mode=0700"]
     networks: [data]
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$$(cat /run/secrets/redis_password)\" --no-auth-warning ping | grep -q PONG"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/redis_password)\" redis-cli --tls --cacert /run/secrets/internal_ca_cert -h 127.0.0.1 -p 6379 ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -164,10 +186,11 @@ services:
     restart: "no"
     environment:
       <<: *backend-env
+      REQUIRE_TRANSCRIPT_SIGNING_KEY: "false"   # migrations never sign anything: the key is not mounted here
       DB_USER: lms_migrate
       DB_PASSWORD_FILE: /run/secrets/db_migrate_password
     command: ["sh", "-c", "python manage.py migrate --noinput && python manage.py sync_rbac"]
-    secrets: [db_migrate_password, pg_ca_cert, redis_password, django_secret_key, field_encryption_keys, turnstile_secret_key]
+    secrets: [db_migrate_password, pg_ca_cert, redis_password, internal_ca_cert, django_secret_key, field_encryption_keys, turnstile_secret_key, jwt_signing_key, jwt_previous_public_keys]
     tmpfs: [/tmp]
     networks: [data]
     depends_on:
@@ -196,9 +219,28 @@ services:
   backend:
     image: securelearn-backend:local
     <<: *hardening
-    environment: *backend-env
-    secrets: *backend-secrets
-    tmpfs: [/tmp]
+    environment:
+      <<: *backend-env
+      GUNICORN_TLS_CERT: /run/secrets/backend_tls_cert    # mTLS (D42): nginx must present a client cert from the internal CA
+      GUNICORN_TLS_KEY: /run/secrets/backend_tls_key
+      GUNICORN_TLS_CA: /run/secrets/internal_ca_cert
+    secrets:   # spelled out: YAML cannot extend an alias list
+      - db_app_password
+      - pg_ca_cert
+      - redis_password
+      - internal_ca_cert
+      - django_secret_key
+      - field_encryption_keys
+      - turnstile_secret_key
+      - jwt_signing_key
+      - jwt_previous_public_keys
+      - transcript_previous_public_keys
+      - transcript_signing_key
+      - backend_tls_cert
+      - backend_tls_key
+    tmpfs: [/tmp]   # multipart uploads stream to temp files here (never into memory)
+    volumes:
+      - uploads:/var/lib/securelearn/uploads
     networks: [app, data, egress]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -207,18 +249,86 @@ services:
   worker:
     image: securelearn-backend:local
     <<: *hardening
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      REQUIRE_TRANSCRIPT_SIGNING_KEY: "false"   # the worker never signs transcripts: the key is not mounted here
     # Embedded beat (-B) is fine for a single worker replica; move beat to its own service if the worker is scaled.
     # Schedule file lives on tmpfs because the container is read_only.
     command: ["celery", "-A", "config", "worker", "-B", "-s", "/tmp/celerybeat-schedule", "--loglevel=INFO", "--concurrency=2"]
-    secrets: *backend-secrets
+    secrets: [db_app_password, pg_ca_cert, redis_password, internal_ca_cert, django_secret_key, field_encryption_keys, turnstile_secret_key, jwt_signing_key, jwt_previous_public_keys]
     tmpfs: [/tmp]
-    networks: [data, egress]
+    volumes:
+      - uploads:/var/lib/securelearn/uploads
+    networks: [data, egress, scan]
     healthcheck:
       disable: true
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
+
+  # ClamAV (WP2, D34), split in two so the scanner has no internet route at all:
+  #   clamav     clamd only, on the internal `scan` network (worker <-> clamd). Needs about 1.5 to 3 GB RAM.
+  #   freshclam  signature updates only, on its own outbound network `clamav_updates`
+  #              (database.clamav.net:443), writes the shared clamav_db volume that clamd reads (clamd reloads it).
+  # The first start downloads the signature database (minutes); clamd waits for it. Until clamd is healthy,
+  # uploads stay PENDING and cannot be downloaded.
+  freshclam:
+    image: clamav/clamav:1.4.7
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # /init chowns and chmods the database volume and /run/clamav (CHOWN, FOWNER), freshclam initialises as root in a
+    # clamav-owned directory (DAC_OVERRIDE), then it drops to the clamav user. Verified with --cap-drop ALL + these.
+    cap_add: [SETUID, SETGID, CHOWN, FOWNER, DAC_OVERRIDE]
+    read_only: true
+    restart: unless-stopped
+    environment:
+      CLAMAV_NO_CLAMD: "true"
+    volumes:
+      - clamav_db:/var/lib/clamav
+    # /var/log/clamav must belong to the clamav user (uid 100, gid 101): freshclam drops to it before opening its
+    # log, and a root-owned tmpfs makes the first-download path ("main.cvd missing") fail and crash-loop.
+    tmpfs: ["/tmp", "/run", "/var/log/clamav:uid=100,gid=101,mode=0755"]
+    networks: [clamav_updates]
+    pids_limit: 100
+    mem_limit: 512m
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /var/lib/clamav/main.cvd -o -s /var/lib/clamav/main.cld"]
+      interval: 30s
+      timeout: 5s
+      retries: 20
+      start_period: 120s
+
+  clamav:
+    image: clamav/clamav:1.4.7
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, FOWNER]   # no DAC_OVERRIDE needed: /init chowns the volume, clamd runs as clamav
+    read_only: true
+    restart: unless-stopped
+    # "--foreground" makes the image's /init exec clamd directly. Without it /init re-downloads the database
+    # whenever main.cvd is missing (freshclam turns it into main.cld when it patches main), which fails here
+    # (read-only root, no internet) and would crash-loop clamd. The database comes from the freshclam service.
+    command: ["--foreground"]
+    environment:
+      CLAMAV_NO_FRESHCLAMD: "true"
+    volumes:
+      - clamav_db:/var/lib/clamav
+      - ./deploy/clamav/clamd.conf:/etc/clamav/clamd.conf:ro
+    tmpfs: [/tmp, /run]
+    networks: [scan]   # internal: no route to the internet
+    pids_limit: 200
+    mem_limit: 4g
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+    healthcheck:
+      # Not the image's clamdcheck.sh: it asks "localhost", which resolves to ::1 here while clamd listens on IPv4 only.
+      test: ["CMD-SHELL", "[ \"$$(echo PING | nc 127.0.0.1 3310)\" = PONG ]"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 300s
+    depends_on:
+      freshclam: {condition: service_healthy}
 
   nginx:
     build:
@@ -245,6 +355,15 @@ services:
         target: /etc/nginx/tls/origin.key
         read_only: true
         bind: {create_host_path: false}
+    secrets: [internal_ca_cert, nginx_client_cert, nginx_client_key]
+    healthcheck:   # exercises nginx -> mTLS -> gunicorn; -k only for the loopback edge cert, which is not the hop under test
+      # Host 127.0.0.1: the same DJANGO_ALLOWED_HOSTS entry the existing backend healthcheck already relies on.
+      test: ["CMD", "curl", "-fsSk", "-o", "/dev/null", "https://127.0.0.1:8443/api/v1/health/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+      start_interval: 2s
     ports:
       - "127.0.0.1:8080:8080"
       - "127.0.0.1:8443:8443"
@@ -285,7 +404,9 @@ services:
       CORS_HEADER_403_ALLOW_ORIGIN: ""
       CORS_HEADER_403_ALLOW_METHODS: ""
       CORS_HEADER_403_MAX_AGE: ""
-      MODSEC_REQ_BODY_LIMIT: "1048576"
+      # Multipart is accepted only on the coursework upload route (rule 10005); non-file bodies stay capped at 1 MB.
+      MODSEC_REQ_BODY_LIMIT: "11534336"
+      MODSEC_REQ_BODY_NOFILES_LIMIT: "1048576"
       MODSEC_AUDIT_LOG_FORMAT: JSON
       MODSEC_AUDIT_LOG: /dev/stdout
       MODSEC_AUDIT_LOG_PARTS: "AHZ"   # no B/F: request/response headers would log Cookie and Set-Cookie; no bodies
@@ -299,7 +420,8 @@ services:
       - "127.0.0.1:9443:8443"
     networks:
       edge: {ipv4_address: 172.31.250.3}
-    depends_on: [nginx]
+    depends_on:
+      nginx: {condition: service_healthy}
 
   mailpit:                       # profile `mail`, LOCAL ONLY: catches outgoing mail, UI on 127.0.0.1:8025
     profiles: ["mail"]
@@ -367,6 +489,70 @@ services:
     networks: [logging]
     depends_on: [loki]
 
+  # Warm tier (WP7c, D44): MinIO with an Object Lock bucket for the nightly backups. Profile `storage`; only these three
+  # services join the internal `storage` network (no published port, console off). Images are Chainguard rebuilds pinned by
+  # digest (upstream publishes no community images any more; resolved 2026-12-05 with `docker buildx imagetools inspect`).
+  minio:
+    profiles: ["storage"]
+    build: {context: ., dockerfile: deploy/minio/Dockerfile}
+    image: securelearn-minio:local
+    <<: *hardening
+    user: "65532:65532"
+    command: ["server", "/data", "--address", ":9000", "--certs-dir", "/certs"]
+    environment:
+      MINIO_ROOT_USER_FILE: /run/secrets/minio_root_user
+      MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_root_password
+      MINIO_BROWSER: "off"
+    secrets: [minio_root_user, minio_root_password]
+    volumes:
+      - minio_data:/data
+      - {type: bind, source: ./secrets/tls/internal/minio.crt, target: /certs/public.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./secrets/tls/internal/minio.key, target: /certs/private.key, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./secrets/tls/internal/ca.crt, target: /certs/CAs/ca.crt, read_only: true, bind: {create_host_path: false}}
+    tmpfs: [/tmp]
+    networks: [storage]
+    pids_limit: 200
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--cacert", "/certs/CAs/ca.crt", "https://127.0.0.1:9000/minio/health/live"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+
+  minio-init:                    # one-shot: bucket with Object Lock, retention, lifecycle, quota, backup-writer user
+    profiles: ["storage"]
+    image: cgr.dev/chainguard/minio-client:latest-dev@sha256:b66f46e21fbc0802d690cc858da5f4ee091432926a45cbf55ae830ea4c0ecad4
+    <<: *hardening
+    restart: "no"
+    user: "65532:65532"
+    entrypoint: ["/bin/sh", "/init/init.sh"]
+    environment:
+      SSL_CERT_FILE: /run/secrets/internal_ca_cert   # Go trusts only the internal CA here
+      WARM_QUOTA: ${WARM_QUOTA:-20GiB}               # hard bucket quota: at most 25% of free space on the Docker disk (docs/ops/backup-restore.md)
+    secrets: [internal_ca_cert, minio_root_user, minio_root_password, minio_backup_access_key, minio_backup_secret_key]
+    volumes:
+      - ./deploy/minio/init.sh:/init/init.sh:ro
+      - ./deploy/minio/backup-writer-policy.json:/init/backup-writer-policy.json:ro
+      - ./deploy/minio/lifecycle.json:/init/lifecycle.json:ro
+    tmpfs: [/tmp]
+    networks: [storage]
+    depends_on: {minio: {condition: service_healthy}}
+
+  mc-backup:                     # run by the host backup scripts only (docker compose run --rm ...)
+    profiles: ["backup"]
+    image: cgr.dev/chainguard/minio-client:latest-dev@sha256:b66f46e21fbc0802d690cc858da5f4ee091432926a45cbf55ae830ea4c0ecad4
+    <<: *hardening
+    restart: "no"
+    user: "0:0"                  # reads root-owned 0600 backup files through a read-only mount; no capabilities
+    entrypoint: ["/bin/sh", "/scripts/mc-transfer.sh"]
+    environment: {SSL_CERT_FILE: /run/secrets/internal_ca_cert}
+    secrets: [internal_ca_cert, minio_backup_access_key, minio_backup_secret_key]
+    volumes: ["./deploy/backup/mc-transfer.sh:/scripts/mc-transfer.sh:ro"]
+    tmpfs: [/tmp]
+    networks: [storage]
+
   test:                          # docker compose --profile test run --rm test
     profiles: ["test"]
     build:
@@ -399,15 +585,21 @@ networks:
         - subnet: 172.31.251.0/24
           ip_range: 172.31.251.128/25   # dynamic allocation stays clear of the pinned .4
   data: {internal: true}
+  scan: {internal: true}   # worker <-> clamd (INSTREAM); no route out, the backend does not join
+  clamav_updates: {}       # freshclam only (database.clamav.net:443); nothing else is attached
   egress: {}
   logging: {internal: true}
+  storage: {internal: true}   # MinIO warm tier (WP7c): only minio, minio-init and mc-backup join; backend, worker and nginx do not
 
 volumes:
   pgdata: {}
+  uploads: {}   # coursework files (WP2): backend + worker only, never served by nginx
+  clamav_db: {}   # ClamAV signature database
   wal_archive: {}
   vault_rendered: {}
   loki_data: {}
   promtail_positions: {}
+  minio_data: {}   # warm tier objects (WP7c, profile storage)
 
 secrets:
   db_superuser_password: {file: ./secrets/db_superuser_password}
@@ -416,10 +608,25 @@ secrets:
   db_readonly_password: {file: ./secrets/db_readonly_password}
   db_audit_password: {file: ./secrets/db_audit_password}
   redis_password: {file: ./secrets/redis_password}
+  internal_ca_cert: {file: ./secrets/tls/internal/ca.crt}   # SecureLearn Internal Service CA (D42); ca.key is never mounted
+  backend_tls_cert: {file: ./secrets/tls/internal/backend.crt}
+  backend_tls_key: {file: ./secrets/tls/internal/backend.key}
+  nginx_client_cert: {file: ./secrets/tls/internal/nginx-client.crt}
+  nginx_client_key: {file: ./secrets/tls/internal/nginx-client.key}
+  redis_tls_cert: {file: ./secrets/tls/internal/redis.crt}
+  redis_tls_key: {file: ./secrets/tls/internal/redis.key}
   django_secret_key: {file: ./secrets/django_secret_key}
   field_encryption_keys: {file: ./secrets/field_encryption_keys}
   pg_server_key: {file: ./secrets/tls/pg/server.key}
   pg_server_cert: {file: ./secrets/tls/pg/server.crt}
   pg_ca_cert: {file: ./secrets/tls/pg/ca.crt}
+  jwt_signing_key: {file: ./secrets/jwt_signing_key}   # Ed25519 PKCS#8 PEM, generated by init-secrets.sh
+  transcript_previous_public_keys: {file: ./secrets/transcript_previous_public_keys}   # optional PEM bundle of retired transcript public keys
+  transcript_signing_key: {file: ./secrets/transcript_signing_key}   # Ed25519 PKCS#8 PEM (D36), generated by init-secrets.sh; never the JWT key
+  jwt_previous_public_keys: {file: ./secrets/jwt_previous_public_keys}   # optional PEM bundle of retired public keys
   turnstile_secret_key: {file: ./secrets/turnstile_secret_key}   # local: Cloudflare always-pass test secret
   cloudflared_token: {file: ./secrets/cloudflared_token}   # only needed with --profile edge
+  minio_root_user: {file: ./secrets/minio_root_user}   # WP7c: mounted only into minio and minio-init
+  minio_root_password: {file: ./secrets/minio_root_password}
+  minio_backup_access_key: {file: ./secrets/minio_backup_access_key}   # least-privilege backup-writer (no delete, no retention change)
+  minio_backup_secret_key: {file: ./secrets/minio_backup_secret_key}

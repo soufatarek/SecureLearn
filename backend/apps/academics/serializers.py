@@ -8,6 +8,7 @@ would need a second authorisation check, so it is refused instead.
 from __future__ import annotations
 
 from rest_framework import serializers
+from apps.core.serializers import StrictModelSerializer, StrictSerializer
 
 from .models import (Course, CourseOffering, Department, Enrolment, EnrolmentStatus, Faculty, Programme, Term)
 
@@ -25,14 +26,14 @@ class _ImmutableParentsMixin:
         return attrs
 
 
-class FacultySerializer(serializers.ModelSerializer):
+class FacultySerializer(StrictModelSerializer):
     class Meta:
         model = Faculty
         fields = ["id", "name", "created_at", "updated_at"]
         read_only_fields = ["id", "created_at", "updated_at"]
 
 
-class DepartmentSerializer(_ImmutableParentsMixin, serializers.ModelSerializer):
+class DepartmentSerializer(_ImmutableParentsMixin, StrictModelSerializer):
     immutable_fields = ("faculty",)
     faculty_name = serializers.CharField(source="faculty.name", read_only=True)
 
@@ -42,7 +43,7 @@ class DepartmentSerializer(_ImmutableParentsMixin, serializers.ModelSerializer):
         read_only_fields = ["id", "faculty_name", "created_at", "updated_at"]
 
 
-class ProgrammeSerializer(_ImmutableParentsMixin, serializers.ModelSerializer):
+class ProgrammeSerializer(_ImmutableParentsMixin, StrictModelSerializer):
     immutable_fields = ("department",)
     credits = serializers.IntegerField(min_value=1, max_value=100000)
     department_name = serializers.CharField(source="department.name", read_only=True)
@@ -53,7 +54,7 @@ class ProgrammeSerializer(_ImmutableParentsMixin, serializers.ModelSerializer):
         read_only_fields = ["id", "department_name", "created_at", "updated_at"]
 
 
-class TermSerializer(serializers.ModelSerializer):
+class TermSerializer(StrictModelSerializer):
     class Meta:
         model = Term
         fields = ["id", "name", "start_date", "end_date", "is_current", "created_at", "updated_at"]
@@ -67,7 +68,7 @@ class TermSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class CourseSerializer(_ImmutableParentsMixin, serializers.ModelSerializer):
+class CourseSerializer(_ImmutableParentsMixin, StrictModelSerializer):
     immutable_fields = ("department",)
     credits = serializers.IntegerField(min_value=1, max_value=100000)
     department_name = serializers.CharField(source="department.name", read_only=True)
@@ -78,7 +79,7 @@ class CourseSerializer(_ImmutableParentsMixin, serializers.ModelSerializer):
         read_only_fields = ["id", "department_name", "created_at", "updated_at"]
 
 
-class OfferingSerializer(_ImmutableParentsMixin, serializers.ModelSerializer):
+class OfferingSerializer(_ImmutableParentsMixin, StrictModelSerializer):
     immutable_fields = ("course", "term")
     course_code = serializers.CharField(source="course.code", read_only=True)
     course_title = serializers.CharField(source="course.title", read_only=True)
@@ -97,7 +98,7 @@ class OfferingSerializer(_ImmutableParentsMixin, serializers.ModelSerializer):
         extra_kwargs = {"status": {"required": False}}
 
 
-class PublicCatalogueSerializer(serializers.ModelSerializer):
+class PublicCatalogueSerializer(StrictModelSerializer):
     """Public fields only: no personal data, no internal grant/enrolment information."""
 
     course_code = serializers.CharField(source="course.code", read_only=True)
@@ -112,7 +113,7 @@ class PublicCatalogueSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class EnrolmentSerializer(serializers.ModelSerializer):
+class EnrolmentSerializer(StrictModelSerializer):
     """Roster row. Shows the member's display name, never e-mail or profile data."""
 
     user_id = serializers.UUIDField(read_only=True)
@@ -124,15 +125,15 @@ class EnrolmentSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class EnrolmentCreateSerializer(serializers.Serializer):
+class EnrolmentCreateSerializer(StrictSerializer):
     user_id = serializers.UUIDField()
 
 
-class EnrolmentUpdateSerializer(serializers.Serializer):
+class EnrolmentUpdateSerializer(StrictSerializer):
     status = serializers.ChoiceField(choices=[EnrolmentStatus.WITHDRAWN, EnrolmentStatus.COMPLETED])
 
 
-class MyEnrolmentSerializer(serializers.ModelSerializer):
+class MyEnrolmentSerializer(StrictModelSerializer):
     offering_id = serializers.UUIDField(read_only=True)
     course_code = serializers.CharField(source="offering.course.code", read_only=True)
     course_title = serializers.CharField(source="offering.course.title", read_only=True)
@@ -148,7 +149,7 @@ class MyEnrolmentSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class InstructorSerializer(serializers.Serializer):
+class InstructorSerializer(StrictSerializer):
     """Active COURSE-scope INSTRUCTOR grant, flattened. Built from dicts by the view."""
 
     grant_id = serializers.UUIDField()
@@ -157,5 +158,5 @@ class InstructorSerializer(serializers.Serializer):
     valid_to = serializers.DateTimeField(allow_null=True)
 
 
-class InstructorAssignSerializer(serializers.Serializer):
+class InstructorAssignSerializer(StrictSerializer):
     user_id = serializers.UUIDField()

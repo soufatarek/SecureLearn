@@ -13,14 +13,27 @@ from apps.core.checks import log_security_opt_outs, turnstile_configuration
 BACKEND_DIR = Path(__file__).resolve().parents[3]
 _CLEARED = ("TURNSTILE_SECRET_KEY", "TURNSTILE_SECRET_KEY_FILE", "TURNSTILE_DISABLED",
             "TURNSTILE_EXPECTED_HOSTNAMES", "TURNSTILE_ALLOW_TEST_CONFIG", "VAULT_ADDR", "TRUSTED_PROXY_IPS",
-            "WEBAUTHN_RP_ID", "FRONTEND_ORIGIN", "ALLOW_LOCALHOST_ORIGIN")
+            "WEBAUTHN_RP_ID", "FRONTEND_ORIGIN", "ALLOW_LOCALHOST_ORIGIN", "SUBMISSION_UPLOAD_ROOT",
+            "CLAMAV_HOST", "REDIS_TLS", "REDIS_TLS_CA_FILE", "REDIS_PORT", "DB_SSLMODE", "DB_SSLROOTCERT")
 _HOSTNAMES = {"TURNSTILE_EXPECTED_HOSTNAMES": "lms.example.org"}
+def _ed25519_pem() -> str:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    return Ed25519PrivateKey.generate().private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode("ascii")
+
+
+_JWT_KEY = _ed25519_pem()
+_TRANSCRIPT_KEY = _ed25519_pem()
 _TEST_SECRETS = ["1x0000000000000000000000000000000AA", "2x0000000000000000000000000000000AA",
                  "3x0000000000000000000000000000000AA"]
 
 
 def _import_prod(tmp_path, code=None, **overrides) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if k not in _CLEARED and not k.startswith("DJANGO_")}
+    ca_file = tmp_path / "internal-ca.pem"  # dummy PEM: prod only checks that the file exists
+    ca_file.write_text("-----BEGIN CERTIFICATE-----\nZHVtbXk=\n-----END CERTIFICATE-----\n")
     env.update({
         "DOCKER_SECRETS_DIR": str(tmp_path),  # empty: no real secrets picked up
         "DJANGO_SECRET_KEY": "x" * 64,
@@ -32,6 +45,14 @@ def _import_prod(tmp_path, code=None, **overrides) -> subprocess.CompletedProces
         "TRUSTED_PROXY_IPS": "172.31.251.4",
         "WEBAUTHN_RP_ID": "lms.example.org",
         "FRONTEND_ORIGIN": "https://lms.example.org",
+        "JWT_SIGNING_KEY": _JWT_KEY,
+        "TRANSCRIPT_SIGNING_KEY": _TRANSCRIPT_KEY,
+        "SUBMISSION_UPLOAD_ROOT": str(tmp_path / "uploads"),
+        "CLAMAV_HOST": "clamav",
+        "REDIS_TLS": "true",
+        "REDIS_TLS_CA_FILE": str(ca_file),
+        "DB_SSLMODE": "verify-full",
+        "DB_SSLROOTCERT": str(ca_file),
         **overrides,
     })
     env = {k: v for k, v in env.items() if v is not None}
@@ -213,3 +234,211 @@ def test_valid_origin_is_canonicalised(tmp_path):
 def test_ip_literals_refused_even_with_local_flag(tmp_path, rp_id, origin):
     result = _import_prod(tmp_path, WEBAUTHN_RP_ID=rp_id, FRONTEND_ORIGIN=origin, ALLOW_LOCALHOST_ORIGIN="true", **_WA)
     assert result.returncode != 0
+
+
+def _rsa_pem() -> str:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode("ascii")
+
+
+_BASE = {"TURNSTILE_SECRET_KEY": "0x-test-secret", **_HOSTNAMES}
+
+
+def test_prod_requires_jwt_signing_key(tmp_path):
+    result = _import_prod(tmp_path, JWT_SIGNING_KEY=None, **_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "JWT_SIGNING_KEY" in result.stderr
+
+
+def test_prod_rejects_non_ed25519_signing_key(tmp_path):
+    result = _import_prod(tmp_path, JWT_SIGNING_KEY=_rsa_pem(), **_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "Ed25519" in result.stderr
+
+
+def test_prod_rejects_garbage_signing_key_without_echoing_it(tmp_path):
+    result = _import_prod(tmp_path, JWT_SIGNING_KEY="not-a-pem-SECRETMARKER", **_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "SECRETMARKER" not in result.stderr
+
+
+@pytest.mark.parametrize("ttl", ["1200", "30"])
+def test_prod_rejects_access_ttl_outside_60_to_900(tmp_path, ttl):
+    result = _import_prod(tmp_path, JWT_ACCESS_TTL_SECONDS=ttl, **_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "JWT_ACCESS_TTL_SECONDS" in result.stderr
+
+
+def test_prod_keeps_the_host_prefixed_refresh_cookie(tmp_path):
+    result = _import_prod(tmp_path, "import config.settings.prod as p; print(p.REFRESH_COOKIE_NAME, p.REFRESH_COOKIE_SECURE)",
+                          **_BASE)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "__Host-refresh_token True"
+
+
+def _pub_pem(key) -> str:
+    from cryptography.hazmat.primitives import serialization
+
+    return key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode("ascii")
+
+
+def test_prod_accepts_valid_previous_public_keys(tmp_path):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    bundle = _pub_pem(Ed25519PrivateKey.generate()) + _pub_pem(Ed25519PrivateKey.generate())
+    result = _import_prod(tmp_path, JWT_PREVIOUS_PUBLIC_KEYS=bundle, **_BASE)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("kind", ["rsa", "garbage", "private", "trailing"])
+def test_prod_rejects_bad_previous_public_keys(tmp_path, kind):
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    good = _pub_pem(Ed25519PrivateKey.generate())
+    bundle = {
+        "rsa": _pub_pem(rsa.generate_private_key(public_exponent=65537, key_size=2048)),
+        "garbage": "-----BEGIN PUBLIC KEY-----\nnot base64!\n-----END PUBLIC KEY-----\n",
+        "private": _ed25519_pem(),
+        "trailing": good + "stray text",
+    }[kind]
+    result = _import_prod(tmp_path, JWT_PREVIOUS_PUBLIC_KEYS=bundle, **_BASE)
+    assert result.returncode != 0 and "JWT_PREVIOUS_PUBLIC_KEYS" in result.stderr
+
+
+# --- coursework uploads (WP2, D34) ---------------------------------------------------
+def test_prod_refuses_relative_upload_root(tmp_path):
+    result = _import_prod(tmp_path, SUBMISSION_UPLOAD_ROOT="var/uploads", TURNSTILE_SECRET_KEY="0x-real-secret", **_HOSTNAMES)
+    assert result.returncode != 0
+    assert "SUBMISSION_UPLOAD_ROOT" in result.stderr
+
+
+def test_prod_refuses_missing_clamav_host(tmp_path):
+    result = _import_prod(tmp_path, CLAMAV_HOST="", TURNSTILE_SECRET_KEY="0x-real-secret", **_HOSTNAMES)
+    assert result.returncode != 0
+    assert "CLAMAV_HOST" in result.stderr
+
+
+def test_prod_refuses_a_fake_scanner(tmp_path):
+    # AV_SCANNER is not environment-driven, so the guard is proven by patching the base module first.
+    code = ("import config.settings.base as b; b.AV_SCANNER = 'apps.assessment.tests.conftest.FakeScanner'\n"
+            "import config.settings.prod")
+    result = _import_prod(tmp_path, code=code, TURNSTILE_SECRET_KEY="0x-real-secret", **_HOSTNAMES)
+    assert result.returncode != 0
+    assert "AV_SCANNER" in result.stderr
+
+
+def test_prod_starts_with_absolute_upload_root_and_clamav(tmp_path):
+    result = _import_prod(tmp_path, TURNSTILE_SECRET_KEY="0x-real-secret", **_HOSTNAMES)
+    assert result.returncode == 0, result.stderr
+
+
+# --- transcript signing key (D36) ------------------------------------------------------------------------------
+def test_prod_requires_transcript_signing_key(tmp_path):
+    result = _import_prod(tmp_path, TRANSCRIPT_SIGNING_KEY=None, **_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "TRANSCRIPT_SIGNING_KEY" in result.stderr
+
+
+def test_prod_refuses_a_transcript_key_equal_to_the_jwt_key(tmp_path):
+    result = _import_prod(tmp_path, TRANSCRIPT_SIGNING_KEY=_JWT_KEY, **_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "must differ from JWT_SIGNING_KEY" in result.stderr
+
+
+def test_prod_rejects_non_ed25519_transcript_key(tmp_path):
+    result = _import_prod(tmp_path, TRANSCRIPT_SIGNING_KEY=_rsa_pem(), **_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "TRANSCRIPT_SIGNING_KEY" in result.stderr
+
+
+def test_prod_rejects_garbage_transcript_key_without_echoing_it(tmp_path):
+    result = _import_prod(tmp_path, TRANSCRIPT_SIGNING_KEY="not-a-pem-SECRETMARKER", **_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "SECRETMARKER" not in result.stderr
+
+
+def test_prod_starts_with_a_distinct_transcript_key(tmp_path):
+    result = _import_prod(tmp_path, "import config.settings.prod as p; print(bool(p.TRANSCRIPT_SIGNING_KEY))", **_BASE)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "True"
+
+
+def test_worker_and_migrate_may_run_without_the_transcript_key_but_never_with_the_jwt_key(tmp_path):
+    ok = _import_prod(tmp_path, TRANSCRIPT_SIGNING_KEY=None, REQUIRE_TRANSCRIPT_SIGNING_KEY="false", **_BASE)
+    assert ok.returncode == 0, ok.stderr
+    bad = _import_prod(tmp_path, TRANSCRIPT_SIGNING_KEY=_JWT_KEY, REQUIRE_TRANSCRIPT_SIGNING_KEY="false", **_BASE)
+    assert bad.returncode != 0 and "must differ" in bad.stderr
+
+
+def _pub(key_pem: str) -> str:
+    from cryptography.hazmat.primitives import serialization
+
+    return serialization.load_pem_private_key(key_pem.encode(), password=None).public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+
+
+def test_prod_accepts_valid_previous_transcript_public_keys(tmp_path):
+    result = _import_prod(tmp_path, "import config.settings.prod as p; print('ok')",
+                          TRANSCRIPT_PREVIOUS_PUBLIC_KEYS=_pub(_ed25519_pem()), **_BASE)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("kind", ["garbage", "private", "rsa", "jwt", "current"])
+def test_prod_rejects_bad_previous_transcript_public_keys(tmp_path, kind):
+    bundle = {"garbage": "not a key", "private": _ed25519_pem(), "rsa": _rsa_pem(),
+              "jwt": _pub(_JWT_KEY), "current": _pub(_TRANSCRIPT_KEY)}[kind]
+    if kind == "rsa":
+        from cryptography.hazmat.primitives import serialization
+
+        bundle = serialization.load_pem_private_key(bundle.encode(), password=None).public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+    result = _import_prod(tmp_path, TRANSCRIPT_PREVIOUS_PUBLIC_KEYS=bundle, **_BASE)
+    assert result.returncode != 0
+    assert "TRANSCRIPT_PREVIOUS_PUBLIC_KEYS" in result.stderr
+
+
+# --------------------------------------------------------------------------- internal transport (WP7a, D42)
+_TLS_BASE = dict(TURNSTILE_SECRET_KEY="0x-test-secret", **_HOSTNAMES)
+
+
+@pytest.mark.parametrize("value", [None, "", "false"])
+def test_prod_refuses_redis_without_tls(tmp_path, value):
+    result = _import_prod(tmp_path, REDIS_TLS=value, **_TLS_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "REDIS_TLS must be true" in result.stderr
+
+
+def test_prod_refuses_a_missing_redis_ca_file(tmp_path):
+    result = _import_prod(tmp_path, REDIS_TLS_CA_FILE=str(tmp_path / "nope.pem"), **_TLS_BASE)
+    assert result.returncode != 0 and "REDIS_TLS_CA_FILE must name the internal CA file" in result.stderr
+    result = _import_prod(tmp_path, REDIS_TLS_CA_FILE="", **_TLS_BASE)
+    assert result.returncode != 0 and "REDIS_TLS_CA_FILE" in result.stderr
+
+
+@pytest.mark.parametrize("mode", ["prefer", "require", "verify-ca", "disable"])
+def test_prod_refuses_a_weaker_database_sslmode(tmp_path, mode):
+    result = _import_prod(tmp_path, DB_SSLMODE=mode, **_TLS_BASE)
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr and "DB_SSLMODE must be verify-full" in result.stderr
+
+
+def test_prod_refuses_verify_full_without_a_root_cert(tmp_path):
+    result = _import_prod(tmp_path, DB_SSLROOTCERT=None, **_TLS_BASE)
+    assert result.returncode != 0 and "DB_SSLMODE must be verify-full" in result.stderr
+
+
+def test_prod_redis_tls_cache_and_broker_settings(tmp_path):
+    code = ("import ssl, config.settings.prod as p; o = p.CACHES['default']['OPTIONS']; "
+            "print(p.CACHES['default']['LOCATION'].startswith('rediss://'), o['ssl_cert_reqs'], "
+            "o['ssl_check_hostname'] is True, o['ssl_min_version'] == ssl.TLSVersion.TLSv1_3, "
+            "p.CELERY_BROKER_URL.startswith('rediss://'), "
+            "p.CELERY_BROKER_USE_SSL['ssl_cert_reqs'] == ssl.CERT_REQUIRED, "
+            "p.CELERY_BROKER_USE_SSL['ssl_ca_certs'] == o['ssl_ca_certs'])")
+    result = _import_prod(tmp_path, code=code, **_TLS_BASE)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["True", "required", "True", "True", "True", "True", "True"]

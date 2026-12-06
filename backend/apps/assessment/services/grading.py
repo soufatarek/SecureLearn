@@ -30,7 +30,7 @@ from apps.assessment.models import (
 )
 from apps.audit.services import Outcome, record
 
-from .errors import Conflict, PublishedImmutable, SodViolation
+from .errors import Conflict, PreconditionFailed, PublishedImmutable, SodViolation
 
 HUNDRED = Decimal("100.00")
 
@@ -119,7 +119,7 @@ def enter_grade(*, user, offering, enrolment_id, assessment_type, assessment_id,
                 raise Conflict("A grade already exists for this student and assessment.")
             grade = Grade.objects.create(enrolment=enrolment, assessment_type=assessment_type,
                                          assessment_id=assessment_id, score=score, rubric_scores=rubric_scores,
-                                         status=GradeStatus.DRAFT, graded_by=user)
+                                         status=GradeStatus.DRAFT, graded_by=user, version=1)
             _history(grade, None, score, user, "initial entry")
     except IntegrityError:
         raise Conflict("A grade already exists for this student and assessment.") from None
@@ -140,11 +140,18 @@ def _require_status(grade: Grade, expected: str) -> None:
 
 
 @transaction.atomic
-def edit_draft(*, user, grade_id, reason: str, score: Decimal | None = None, rubric_scores=None,
-               request=None) -> Grade:
+def edit_draft(*, user, grade_id, reason: str, expected_version: int | frozenset[int],
+               score: Decimal | None = None, rubric_scores=None, request=None) -> Grade:
+    """``expected_version`` is required: the version(s) the caller read (an If-Match list may name several)."""
     grade = _lock(grade_id)
     forbid_own_record(user, grade.enrolment.user_id, action="grade.edit", object_type="grade", object_id=grade.pk,
                       request=request)
+    # Optimistic concurrency (D35): compared AFTER the row lock (two writers holding the same version cannot
+    # both pass) and after the conflict-of-interest check (a refused actor learns nothing about the version).
+    # A mismatch changes nothing: no history row, no score change.
+    allowed = {expected_version} if isinstance(expected_version, int) else set(expected_version)
+    if grade.version not in allowed:
+        raise PreconditionFailed()
     _require_status(grade, GradeStatus.DRAFT)
     offering = grade.enrolment.offering
     score, rubric_scores = resolve_score(grade.assessment_type, grade.assessment_id, offering, score, rubric_scores)
@@ -153,7 +160,8 @@ def edit_draft(*, user, grade_id, reason: str, score: Decimal | None = None, rub
     grade.score = score
     grade.rubric_scores = rubric_scores
     grade.graded_by = user  # whoever last entered the score is the grader for SoD
-    grade.save(update_fields=["score", "rubric_scores", "graded_by", "updated_at"])
+    grade.version += 1
+    grade.save(update_fields=["score", "rubric_scores", "graded_by", "version", "updated_at"])
     _history(grade, old, score, user, reason)
     record("grade.edit", request=request, object_type="grade", object_id=grade.pk)
     return grade
@@ -167,7 +175,8 @@ def submit_grade(*, user, grade_id, request=None) -> Grade:
                       request=request)
     _require_status(grade, GradeStatus.DRAFT)
     grade.status = GradeStatus.SUBMITTED
-    grade.save(update_fields=["status", "updated_at"])
+    grade.version += 1
+    grade.save(update_fields=["status", "version", "updated_at"])
     record("grade.submit", request=request, object_type="grade", object_id=grade.pk)
     return grade
 
@@ -183,7 +192,8 @@ def approve_grade(*, user, grade_id, request=None) -> Grade:
         raise SodViolation("You cannot approve a grade you entered.")
     grade.status = GradeStatus.APPROVED
     grade.approved_by = user
-    grade.save(update_fields=["status", "approved_by", "updated_at"])
+    grade.version += 1
+    grade.save(update_fields=["status", "approved_by", "version", "updated_at"])
     record("grade.approve", request=request, object_type="grade", object_id=grade.pk)
     return grade
 
@@ -198,7 +208,8 @@ def return_grade(*, user, grade_id, reason: str, request=None) -> Grade:
         raise ValidationError({"reason": ["A reason is required."]})
     grade.status = GradeStatus.DRAFT
     grade.approved_by = None
-    grade.save(update_fields=["status", "approved_by", "updated_at"])
+    grade.version += 1
+    grade.save(update_fields=["status", "approved_by", "version", "updated_at"])
     record("grade.return", request=request, object_type="grade", object_id=grade.pk)
     return grade
 
@@ -210,7 +221,8 @@ def publish_grade(*, user, grade_id, request=None) -> Grade:
                       request=request)
     _require_status(grade, GradeStatus.APPROVED)
     grade.status = GradeStatus.PUBLISHED
-    grade.save(update_fields=["status", "updated_at"])  # updated_at = publication time (appeal window)
+    grade.version += 1
+    grade.save(update_fields=["status", "version", "updated_at"])  # updated_at = publication time (appeal window)
     record("grade.publish", request=request, object_type="grade", object_id=grade.pk)
     return grade
 
@@ -270,7 +282,8 @@ def decide_change_request(*, user, request_id, decision: str, note: str, final_s
         old = grade.score
         grade.score = new_score
         grade.rubric_scores = None  # the decided score supersedes the rubric breakdown (history keeps both)
-        grade.save(update_fields=["score", "rubric_scores", "updated_at"])  # status stays PUBLISHED
+        grade.version += 1
+        grade.save(update_fields=["score", "rubric_scores", "version", "updated_at"])  # status stays PUBLISHED
         _history(grade, old, new_score, user, f"{obj.reason} / {note}")
     obj.status = decision
     obj.decided_by = user

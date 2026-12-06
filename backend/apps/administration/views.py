@@ -26,10 +26,11 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.models import PasswordReset, User, UserProfile, UserStatus
+from apps.accounts.models import PasswordReset, RevokeReason, User, UserProfile, UserStatus
 from apps.accounts.services.sessions import revoke_user_sessions
 from apps.audit.services import Outcome, record
 from apps.core.exceptions import Conflict
+from apps.core.params import enum_param
 from apps.rbac import catalogue
 from apps.rbac.models import RoleCode, ScopeType, UserRole
 from apps.rbac.permissions import ScopedQuerysetMixin
@@ -95,6 +96,7 @@ def _assert_manageable(request, target: User, action: str) -> None:
 
 class UserAdminViewSet(ScopedQuerysetMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin,
                        viewsets.GenericViewSet):
+    allowed_query_params = ("q", "status",)
     serializer_class = UserSerializer
     queryset = User.objects.order_by("email", "id")
     required_permissions = {
@@ -116,10 +118,8 @@ class UserAdminViewSet(ScopedQuerysetMixin, mixins.ListModelMixin, mixins.Retrie
                 raise exceptions.ValidationError({"q": ["Too long."]})
             if q:
                 qs = qs.filter(Q(email__icontains=q) | Q(full_name__icontains=q))
-            st = self.request.query_params.get("status")
+            st = enum_param(self.request, "status", UserStatus.values)
             if st:
-                if st not in UserStatus.values:
-                    raise exceptions.ValidationError({"status": ["Unknown status."]})
                 qs = qs.filter(status=st)
         return qs
 
@@ -194,7 +194,7 @@ class UserAdminViewSet(ScopedQuerysetMixin, mixins.ListModelMixin, mixins.Retrie
         target.save(update_fields=fields)
         if changed_status:
             if new_status != UserStatus.ACTIVE:
-                revoke_user_sessions(target)
+                revoke_user_sessions(target, reason=RevokeReason.ADMIN)
             record("user.status", request=request, object_type="user", object_id=target.pk)
         elif unlocked:
             record("user.unlock", request=request, object_type="user", object_id=target.pk)

@@ -104,7 +104,12 @@ def test_staff_password_only_session_is_refused_everywhere_else(staff):
         res = _call(client, method, path, body)
         assert res.status_code == 403, (method, path, res.status_code)
         assert res.json()["error"]["code"] == "mfa_required", (method, path)
-        assert "Secret street" not in res.content.decode() and "4567" not in res.content.decode()
+        # The 403 body carries a random request_id (uuid4 hex). Searching the raw body for the national-ID
+        # digits "4567" therefore matched it by chance (about 1 run in 150) and made this test flaky. Check the
+        # fields that could hold profile data, without the random id: the same assertion, deterministic.
+        error = {k: v for k, v in res.json()["error"].items() if k != "request_id"}
+        assert set(res.json()) == {"error"} and "Secret street" not in str(error) and "4567" not in str(error)
+        assert "Secret street" not in res.content.decode()
     assert not DataSubjectRequest.objects.filter(user=staff).exists()  # ERASURE was not filed
     assert AuditLog.objects.filter(action="authz.denied.mfa_required", actor_id=staff.pk,
                                    outcome="DENIED").count() >= len(DENIED)

@@ -8,26 +8,31 @@ only for the subject's own export and are never logged.
 from __future__ import annotations
 
 import datetime
+import logging
 import uuid
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Count, Max, Q
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 
 from apps.academics.models import (CourseOffering, Department, Enrolment, EnrolmentStatus, Faculty,
                                    RoleInCourse, Term)
-from apps.accounts.models import Consent, MfaFactor, User, UserProfile, UserSession, UserStatus
+from apps.accounts.models import Consent, MfaFactor, MfaRecoveryCode, RefreshToken, RevokeReason, User, UserProfile, UserSession, UserStatus
 from apps.accounts.services.sessions import revoke_user_sessions
-from apps.assessment.models import Grade, GradeStatus, QuizAttempt, Submission
+from apps.assessment.models import Grade, GradeChangeRequest, GradeStatus, QuizAttempt, Submission, SubmissionFile
 from apps.audit.services import Outcome, record
+from apps.core.db import GUC_NAME, rls_user, set_rls_user
 from apps.core.exceptions import Conflict
 from apps.delivery.models import Message
 from apps.rbac.models import UserRole
 from apps.rbac.services import revoke_grant
+from apps.records.models import IssuedTranscript
 
 from .models import DataSubjectRequest, DsrStatus, DsrType
+
+logger = logging.getLogger("securelearn.privacy")
 
 MAX_OPEN_DSR = 3
 OPEN_STATUSES = (DsrStatus.OPEN, DsrStatus.IN_PROGRESS)
@@ -56,11 +61,29 @@ def open_request(user, *, type: str, details: str) -> DataSubjectRequest:
     return DataSubjectRequest.objects.create(user=user, type=type, details=details)
 
 
+def _redact_file_names(user: User) -> None:
+    """submission_files has owner-only UPDATE under Postgres RLS, so the update runs as the erased student and
+    the caller's own RLS user (the DPO handling the request, or nobody for the retention task) is restored."""
+    previous = ""
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:  # nosemgrep -- reads the RLS GUC, fixed SQL
+            cursor.execute("SELECT current_setting(%s, true)", [GUC_NAME])  # nosemgrep -- fixed SQL, bound parameter
+            previous = cursor.fetchone()[0] or ""
+    with rls_user(user.pk):
+        SubmissionFile.objects.filter(student=user).update(original_filename="redacted")
+    set_rls_user(previous or None)
+
+
 def anonymise_user(user: User) -> None:
     """Irreversibly strip identity from ``user`` while keeping the row (FKs, retention)."""
     UserProfile.objects.filter(user=user).delete()
     MfaFactor.objects.filter(user=user).delete()
+    MfaRecoveryCode.objects.filter(user=user).delete()
     now = timezone.now()
+    # Signed transcripts (WP4, D36): verification must answer `valid: false` from now on, so every issued row is
+    # revoked. The payload and signature are KEPT: a transcript is a signed academic record, retained under the
+    # same legal basis as the grades behind it (the student's name inside it is the record's content).
+    IssuedTranscript.objects.filter(student=user, revoked_at__isnull=True).update(revoked_at=now)
     Consent.objects.filter(user=user, withdrawn_at__isnull=True).update(withdrawn_at=now)
     for grant in UserRole.objects.filter(user=user, valid_to__isnull=True) | UserRole.objects.filter(
         user=user, valid_to__gt=now
@@ -72,7 +95,12 @@ def anonymise_user(user: User) -> None:
     user.mfa_enabled = False
     user.set_unusable_password()
     user.save()
-    revoke_user_sessions(user)
+    revoke_user_sessions(user, reason=RevokeReason.ERASURE)
+    # Network and browser fingerprints of the person are personal data: drop them from the kept rows.
+    UserSession.objects.filter(user=user).update(ip=None, ua_family="", device_hash="")
+    # Coursework files (WP2): the client's file name is personal data and is redacted. The file content, its
+    # hash and the scan result are kept as an academic record, on the same legal basis as typed submissions.
+    _redact_file_names(user)
 
 
 def _is_last_sysadmin(user: User) -> bool:
@@ -174,6 +202,11 @@ def apply_retention(years: int | None = None, max_per_run: int | None = None) ->
     """Anonymise every retention candidate (identity removed, academic records kept); returns the count."""
     years, cutoff = _cutoff(years)
     cap = settings.RETENTION_MAX_PER_RUN if max_per_run is None else max_per_run
+    # Refresh-token rows are only needed while their family can still be used (plus a day for forensics).
+    pruned = RefreshToken.objects.filter(
+        session__expires_at__lt=timezone.now() - datetime.timedelta(days=1)).delete()[0]
+    if pruned:
+        logger.info("retention pruned expired refresh tokens", extra={"count": pruned})
     if not Term.objects.filter(end_date__gte=_years_before(timezone.localdate(), 1)).exists():
         _abort("No term ended within the last year: clock or data problem, nothing anonymised.")
     ids = list(_graduates(cutoff).filter(status=UserStatus.ACTIVE).values_list("pk", flat=True))
@@ -226,10 +259,26 @@ def build_export(user: User) -> dict:
             for g in Grade.objects.filter(enrolment__user=user, status=GradeStatus.PUBLISHED)
             .select_related("enrolment__offering__course").order_by("created_at", "id")
         ],
+        # requests the user made about their OWN grades (a student's appeals), with the (encrypted at rest) reason
+        # and decision note; staff correction requests about other students are third-party data (Art. 15(4))
+        "grade_requests": [
+            {"id": str(r.pk), "grade_id": str(r.grade_id), "kind": r.kind, "reason": r.reason,
+             "status": r.status, "decision_note": r.decision_note or "",
+             "decided_at": r.decided_at.isoformat() if r.decided_at else None,
+             "created_at": r.created_at.isoformat()}
+            for r in GradeChangeRequest.objects.filter(requested_by=user, grade__enrolment__user=user)
+            .order_by("created_at", "id")
+        ],
         "submissions": [
             {"assignment_id": str(s.assignment_id), "answer_html": s.answer_html_sanitised,
              "submitted_at": s.submitted_at.isoformat(), "is_late": s.is_late}
             for s in Submission.objects.filter(student=user).order_by("submitted_at", "id")
+        ],
+        "submission_files": [  # metadata only, never the content or a storage path
+            {"id": str(f.pk), "assignment_id": str(f.assignment_id), "original_filename": f.original_filename,
+             "extension": f.extension, "size_bytes": f.size_bytes, "sha256": f.sha256,
+             "received_at": f.received_at.isoformat(), "is_late": f.is_late, "scan_status": f.scan_status}
+            for f in SubmissionFile.objects.filter(student=user).order_by("received_at", "id")
         ],
         "quiz_attempts": [  # never includes answer keys
             {"quiz_id": str(a.quiz_id), "started_at": a.started_at.isoformat(), "answers": a.answers_json,
@@ -245,7 +294,8 @@ def build_export(user: User) -> dict:
             .order_by("created_at", "id")
         ],
         "sessions": [
-            {"id": str(s.pk), "ip": s.ip, "created_at": s.created_at.isoformat(),
+            {"id": str(s.pk), "ip": s.ip, "ua_family": s.ua_family, "created_at": s.created_at.isoformat(),
+             "last_refreshed_at": s.last_refreshed_at.isoformat() if s.last_refreshed_at else None,
              "expires_at": s.expires_at.isoformat(), "revoked": s.revoked_at is not None}
             for s in UserSession.objects.filter(user=user).order_by("created_at", "id")
         ],

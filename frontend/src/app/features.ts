@@ -1,6 +1,6 @@
 /**
- * Feature registry. FROZEN: builders edit only src/features/<their feature>/routes.tsx.
- * Adding a new feature folder is an architect decision.
+ * Feature registry. FROZEN: feature work edits only src/features/<their feature>/routes.tsx.
+ * Adding a new feature folder is a design decision.
  */
 import { feature as academics } from '@/features/academics/routes'
 import { feature as admin } from '@/features/admin/routes'

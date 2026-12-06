@@ -1,0 +1,12 @@
+SecureLearn exam-peak load test, 2026-12-05
+http_req_duration{kind:api} (ms): med=932.8 p95=2463.6 max=5611.9
+page_load_ms (ms): med=2.0 p95=3.0 max=17.0
+http_req_failed rate: 0.000%
+checks rate: 100.000%
+requests: 86655
+
+PASS checks rate>0.99
+PASS page_load_ms med<2000
+PASS http_req_failed rate<0.01
+FAIL http_req_duration{kind:api} med<300
+FAIL http_req_duration{kind:api} p(95)<1000
