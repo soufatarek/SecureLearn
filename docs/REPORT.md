@@ -1,3 +1,5 @@
+> Note: this file is the Milestone 2 report, kept for history. Its figures (for example the test counts and decisions D1 to D26) describe the project as it was at Milestone 2 and have not been updated. The submitted report is the Word document `SecureLearn_Security_Evaluation_Report.docx`, submitted via Moodle; the current state is in `docs/RTM.md` and `docs/SPEC.md`.
+
 # SecureLearn LMS: Milestone 2 implementation and security report
 
 SecureLearn is a learning management system for a university: courses, content delivery, assignments and quizzes, grading, transcripts and certificates, messaging, and privacy requests. Milestone 1 set out the architecture, roles, data model, security requirements and risk register. This report describes what Milestone 2 built against that design, how it is deployed, how it was tested, and what is still open. The detailed specification and every design decision (D1 to D26) are in `docs/SPEC.md`, and operational runbooks are in `docs/ops/`.

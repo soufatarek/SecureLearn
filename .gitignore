@@ -22,10 +22,6 @@ frontend/dist/
 .idea/
 .DS_Store
 Thumbs.db
-# AI assistant / agent tooling (local only)
-AGENTS.md
-.codex/
-.mcp.json
 
 # load-test credentials for synthetic accounts (mint_loadtest_sessions output)
 loadtest/out/
@@ -35,3 +31,10 @@ security-tests/out/
 security-tests/evidence-out/
 deploy/loadtest/nginx.loadtest.conf
 zz-certtest-*/
+
+# coursework deliverables: submitted via Moodle, not published
+docs/*.docx
+docs/*.pptx
+docs/*.xlsx
+docs/*.pdf
+docs/~$*

@@ -1,6 +1,6 @@
 """Permission catalogue and role -> permission matrix. Single source of truth. FROZEN.
 
-Changing this file is a security decision: it goes through the architect, then
+Changing this file is a security decision: it goes through design review, then
 ``manage.py sync_rbac`` (or the next deploy's migrate + sync) applies it.
 
 Scope semantics of a permission code are encoded in its suffix:

@@ -1,4 +1,4 @@
-"""Scoped RBAC core. Deny by default. FROZEN: builders call these, they do not edit them.
+"""Scoped RBAC core. Deny by default. FROZEN: feature code calls these, they do not edit them.
 
 Public API
 ----------

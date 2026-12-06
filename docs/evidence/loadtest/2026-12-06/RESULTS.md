@@ -41,7 +41,7 @@ Container CPU (docker stats, 10 s samples over the whole run including ramps; me
 * `page_load_ms` is the time to fetch `/` plus its `/assets/` files in one batch with no rendering (local loopback, no browser);
   it is not a Lighthouse figure. Lighthouse was not re-run (`../2026-12-05/lighthouse.json` still applies: the SPA did not change).
 
-## Changes measured in B and C (working tree, not yet deployed to the live site)
+## Changes measured in B and C (deployed to the live site on 6 December 2026, see "Live site")
 
 1. `backend/config/settings/base.py`: `CONN_MAX_AGE` from `DB_CONN_MAX_AGE` (default 60 s, allowed 0 to 3600, 0 restores
    one connection per request) and `CONN_HEALTH_CHECKS = True`. Connection budget: 8 workers x 2 threads x 2 aliases
@@ -70,11 +70,18 @@ Test suites with the changes (same commands as CI): SQLite `pytest -q` 1176 pass
 
 ## Live site
 
-The live stack still runs the image without these changes (`CONN_MAX_AGE = 0`), i.e. the run A configuration. Rolling out the
-change needs a backend and worker image rebuild and recreate (no migration):
-`docker compose -f docker-compose.yml -f deploy/compose/prod.yml -f deploy/compose/mailcatcher.yml --profile waf --profile edge --profile storage --profile mail up -d --build --no-deps backend worker`
-then the smoke test in `docs/ops/deploy.md` section 4. Rollback: `DB_CONN_MAX_AGE=0` in `.env` and recreate the same two services.
-Latency was not measured on the live site itself (it sits behind Cloudflare rate limits; the load-test project is the measurement).
+The persistent-connection change (changes 1 to 3 above) was deployed to production on 6 December 2026 at 15:55:34 UTC. The
+backend and worker images were rebuilt and the two services recreated (`up -d --build --no-deps backend worker`, no migration);
+the deployed image digest starts `sha256:479718e6`. Before it was deployed the change passed the full test suite and a separate
+security code review. Checks after the rollout:
+
+* `CONN_MAX_AGE=60` verified on both database aliases (`default` and `audit`) in the running backend and worker.
+* `celery inspect ping` answered from the worker.
+* The health endpoint returned 200.
+
+Rollback is `DB_CONN_MAX_AGE=0` in `.env` and a recreate of the same two services. Latency was not measured on the live site
+itself (it sits behind Cloudflare rate limits; the load-test project is the measurement), so the figures above describe the
+isolated project, not the live site.
 
 ## Files
 

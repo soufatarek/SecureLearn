@@ -1,6 +1,6 @@
 """records: ``issued_transcripts`` (D36). Everything else in this app reads other apps' models (docs/SPEC.md).
 
-FROZEN by the foundation; the model was approved by the architect in SRS_CONFORMANCE_SPEC WP4.
+FROZEN by the foundation; the model was approved in design review in SRS_CONFORMANCE_SPEC WP4.
 """
 
 from django.conf import settings

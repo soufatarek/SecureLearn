@@ -2,7 +2,7 @@
 
 Scope: prove that `deploy/backup/pg-dump-nightly.sh` output can be decrypted and restored, and that the audit hash
 chain and anchor survive the round trip. Runbook: `docs/ops/backup-restore.md`.
-Operator: automated agent (task P3-1). Host: Windows 11 + Docker Desktop, Git Bash. Stack: project `securelearn`,
+Operator: project author (scripted, task P3-1). Host: Windows 11 + Docker Desktop, Git Bash. Stack: project `securelearn`,
 Postgres 16.16 (`securelearn-postgres-1`, TLS required).
 
 Safety: the live database `securelearn` was only read (pg_dump, row counts, verify). Restore target was a new

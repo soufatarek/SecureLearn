@@ -1,8 +1,8 @@
 """Identity tables: users, user_profiles, mfa_factors, mfa_recovery_codes, sessions, refresh_tokens, password_resets,
 consents.
 
-FROZEN by the foundation: builders add views/services, not columns. Schema changes go
-through the architect (see docs/SPEC.md, "Change control").
+FROZEN by the foundation: developers add views/services, not columns. Schema changes go
+through design review (see docs/SPEC.md, "Change control").
 """
 
 import uuid

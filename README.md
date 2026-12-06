@@ -74,7 +74,8 @@ cd frontend && npm ci && npm run lint && npm test && npm run build
 
 | Path | Contents |
 |---|---|
-| `docs/SPEC.md` | Implementation specification, decisions D1 to D41, API reference |
+| `docs/SPEC.md` | Implementation specification, decisions D1 to D45, API reference |
+| `docs/RTM.md` | Requirements traceability matrix: every SRS feature mapped to its control, tests, evidence, deviations and register risks |
 | `docs/SRS_CONFORMANCE_SPEC.md` | Work packages that close the gaps to the SRS |
 | `docs/api/` | `openapi.yaml`, Postman collections and how to run them |
 | `loadtest/` | k6 exam-peak load test (500 users), a separate Compose project that runs beside any other stack |

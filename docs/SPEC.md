@@ -2,7 +2,7 @@
 
 Source of truth for requirements: `docs/milestone1-design.txt`. This spec turns that design into
 an implementable plan, records every decision or deviation, and splits the remaining work into
-independent work packages (section 11). Builders follow this file; when it is silent, the design
+independent work packages (section 11). Implementers follow this file; when it is silent, the design
 document wins; when both are silent, stop and raise the question; do not guess.
 
 ---------------------------------------------------------------------------------------------------
@@ -31,7 +31,7 @@ How to run everything is in section 12.
 
 ## 1. Decisions and deviations from Milestone 1
 
-Each item is deliberate. Do not "fix" these back without an architect decision.
+Each item is deliberate. Do not "fix" these back without a design decision.
 
 | # | Decision | Why |
 |---|---|---|
@@ -331,7 +331,7 @@ class AssignmentViewSet(ScopedQuerysetMixin, viewsets.ModelViewSet):
         record("assignment.create", request=self.request, object_type="assignment", object_id=obj.pk)
 ```
 
-Rules (a verifier checks every one):
+Rules (review checks every one):
 
 * **R-PERM** Every view sets `required_permissions` (or is a documented public/SELF view with
   `permission_classes = [AllowAny]` / `[IsActiveUser]`). Never set `authentication_classes = []`.
@@ -452,7 +452,7 @@ FKs to users use `ON DELETE PROTECT` (users are soft-deleted / anonymised, never
 | audit_logs (audit) | id, ts, actor_id, actor_role, action, object_type, object_id, ip, outcome, prev_hash, hash | outcome enum; hash unique; **insert-only** |
 | data_subject_requests (E2, privacy) | id, user_id, type, status, details, handled_by, completed_at, handler_note | handled_by ≠ user_id; enums |
 
-Schema changes: only via the architect. A builder who needs one stops and reports
+Schema changes: only through design review. A developer who needs one stops and reports
 `QUESTION: schema change needed — <table/column/why>`.
 
 ---------------------------------------------------------------------------------------------------
@@ -695,7 +695,7 @@ PUBLISHED grades are never changed by PATCH (409 `published_immutable`).
 
 ## 10. Change control (FROZEN files)
 
-Builders must not edit these. Need a change? Stop and report
+Developers must not edit these. Need a change? Stop and report
 `QUESTION: foundation change needed — <file> — <reason>`.
 
 * `backend/config/**`, `backend/conftest.py`, `backend/requirements*.txt`, `backend/pyproject.toml`
@@ -708,7 +708,7 @@ Builders must not edit these. Need a change? Stop and report
 * `frontend/package.json`, `package-lock.json`, `vite.config.ts`, `tsconfig.json`, `eslint.config.js`, `index.html`
 * `frontend/src/{main.tsx,index.css,app/**,auth/**,lib/**,components/**,pages/**,test/**}`
 
-New npm or pip dependencies are requested from the router, not added by builders.
+New npm or pip dependencies are requested from the project lead, not added ad hoc.
 
 Approved changes to FROZEN files (owner approval required; record each here):
 
@@ -861,7 +861,7 @@ backups, Turnstile keys): `docs/ops/`.
 4. Local secrets are world-readable files inside a private directory (Compose file-secret
    limitation); production uses Vault Agent with per-service ownership.
 5. RLS GUC is defence in depth only (D15). The RLS helper function mirrors `rbac.services`; if
-   scope rules change, both must change together (architect).
+   scope rules change, both must change together (design review).
 6. Retention job built: `privacy.retention_anonymise` (daily, Celery beat) / `manage.py apply_retention [--apply] [--max N]`
    anonymises ACTIVE graduates (only STUDENT enrolments, none ACTIVE, >=1 COMPLETED, last term ended more than
    `RETENTION_YEARS` ago, default and minimum 6) via `anonymise_user`, audited. Kept: anyone with a non-STUDENT grant

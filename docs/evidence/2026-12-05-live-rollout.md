@@ -1,6 +1,6 @@
 # Live rollout verification, securelearn.online (2026-12-05)
 
-Verified read-only: `docker inspect/exec/logs`, normal HTTPS usage as the demo student. No live container was restarted by the verifier. Secrets, tokens and cookie values are redacted.
+Verified read-only: `docker inspect/exec/logs`, normal HTTPS usage as the demo student. No live container was restarted during verification. Secrets, tokens and cookie values are redacted.
 
 ## Timeline (UTC)
 - 20:41 migrations applied (6 migrations).

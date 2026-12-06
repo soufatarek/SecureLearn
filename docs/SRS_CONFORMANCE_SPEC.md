@@ -2,7 +2,7 @@
 
 Source of requirements: `docs/KH6000CMD_Enterprise_SRS_and_Rubric_v3.docx` (SRS-KH6000CMD-ENT-v3.0).
 This file closes the gaps between the built system (`docs/SPEC.md`) and that SRS. It is written for
-builders: each work package (WP) below can be implemented and verified on its own, in the order given
+implementers: each work package (WP) below can be implemented and verified on its own, in the order given
 in section 2. Where this file is silent, `docs/SPEC.md` (sections 6.1 to 6.3: R-PERM, R-SCOPE, R-OWNER,
 R-AUDIT, R-SQL, R-ERRORS ...) applies unchanged. If both are silent, stop and raise the question.
 
@@ -13,7 +13,7 @@ Branch: `milestone3-srs-conformance`. Deadline: 13 December 2026. Keep every cha
 ## 0. Rules for every WP
 
 1. **Frozen files.** `docs/SPEC.md` section 10 freezes several files. Each WP below lists the frozen
-   files it may change ("Frozen-file approvals"). That list is the architect approval. The builder
+   files it may change ("Frozen-file approvals"). That list is the design approval. The implementer
    appends one line per approved file to SPEC.md section 10 ("Approved changes ...") in the same change.
    Anything not listed stays frozen.
 2. **New dependencies** are approved only where a WP names them. Pin the exact latest stable version
@@ -1254,7 +1254,7 @@ QR code from the PDF to open `/verify-transcript` showing valid; the dashboard s
 * The k6 run completes against 500 VUs, with the summary saved under `docs/evidence/loadtest/<date>/`.
   Thresholds are reported honestly: if the host cannot meet `med<300`, record the numbers and the host spec.
   Do not loosen the thresholds.
-* README quick start followed from a clean clone works (the builder runs it).
+* README quick start followed from a clean clone works (the implementer runs it).
 * The restore drill shows AES256.
 
 ---------------------------------------------------------------------------------------------------
@@ -1377,14 +1377,14 @@ Accounts come from the seed: `student`, `student_other`, `student_third`, `instr
   6. writes `$OUT/SUMMARY.md` (date, git commit, stack settings including D41, pass/fail per test id,
      ZAP alert counts by risk).
   `OUT=docs/evidence/dast/$(date -u +%F)`.
-* Evidence must never contain raw secrets. The builder greps `$OUT` for the access token, refresh cookie and
+* Evidence must never contain raw secrets. The implementer greps `$OUT` for the access token, refresh cookie and
   password values used in the run, and the grep must find nothing.
 
 ### Acceptance criteria (WP6)
 
 * `run_dast.sh` completes against the local stack, and `docs/evidence/dast/<date>/` holds the junit XML,
   pytest report, `http-transcript.jsonl`, `cookie-audit.json`, the ZAP HTML/JSON and `SUMMARY.md`.
-* Every pytest passes. Any High ZAP alert is either fixed (through the normal builder, verifier and architect
+* Every pytest passes. Any High ZAP alert is either fixed (through the normal implementation, test and design review
   flow) or written up as a false positive with the reason in `SUMMARY.md`.
 * The secret grep is clean.
 
@@ -1455,7 +1455,7 @@ Accounts come from the seed: `student`, `student_other`, `student_third`, `instr
 
 **Targets (RTM `docs/RTM.md` rows):** M07-01, M08-03, constraint 5.1 (WP7a); M07-02 and the Bandit gap in RTM
 section 5 item 5 (WP7b); M09-01, M09-02 (WP7c); decision records for these and for the P3 items that stay out
-(M06-07, M07-05). Deadline 13 December 2026. Architect: written 5 December 2026.
+(M06-07, M07-05). Deadline 13 December 2026. Written 5 December 2026.
 
 ### 7.0 Facts found while writing this WP (they change what the RTM claims)
 
@@ -1504,8 +1504,8 @@ section 5 item 5 (WP7b); M09-01, M09-02 (WP7c); decision records for these and f
 | 3 | Docs, RTM, report | all | 12 Dec | 7.3 and 7.5. |
 
 **Live-site rules (every WP):**
-* **L1 Rehearse first** on the separate `securelearn-loadtest` project (`./secrets-loadtest`, port 9443). Agree it with the router
-  first: another agent may be using that project for M09-03 or WP6, and a Redis restart there wipes the minted
+* **L1 Rehearse first** on the separate `securelearn-loadtest` project (`./secrets-loadtest`, port 9443). Agree it with the project lead
+  first: someone else may be using that project for M09-03 or WP6, and a Redis restart there wipes the minted
   load-test sessions. Never rehearse on the live project.
 * **L2 Rollback ready before touching live.** `docker tag securelearn-backend:local securelearn-backend:pre-wp7x` (the same
   for `securelearn-nginx:local`), keep the previous versions of every changed file (git commit on
@@ -1747,7 +1747,7 @@ redis-py's `SSLConnection`, which in 8.1 accepts all four keys.) `prod.py`, afte
 * `gen-internal-certs.sh --check` exits 0 for `secrets` and `secrets-loadtest`. No `ca.key` is mounted in any container
   (`docker compose $LIVE config | grep -c ca.key` gives 0).
 * Evidence: `docs/evidence/<date>-internal-tls.md` with the check output (no keys or passwords). Write it only after the
-  agent working in `docs/evidence/` has finished (ask the router).
+  other work in `docs/evidence/` has finished (ask the project lead).
 
 ---------------------------------------------------------------------------------------------------
 
@@ -1848,7 +1848,7 @@ Forward operations, in this order:
 * `accounts/models.py:152` and `accounts/services/sessions.py:106`: append `  # nosec B105 -- enum label / OAuth token_type, not a secret`.
 * Evidence: `docs/evidence/scans/<date>/bandit-before.{txt,json}` (current tree) and `bandit-after.{txt,json,exitcode}`, both
   `bandit -r backend/apps backend/config -x '*/tests/*,*/migrations/*'` **without** `-ll`, plus the CI-gate run with `-ll`.
-  Expect 0 issues after. Write them once the agent working in `docs/evidence/` is done.
+  Expect 0 issues after. Write them once the other work in `docs/evidence/` is done.
 * RTM: M05-01 residual and section 5 item 5 say "0 High-severity findings (the 2026-11-19 'High: 1' was a confidence
   count); re-run <date> clean". Also update the Security Evaluation Report wherever it repeats the claim.
 
@@ -1866,7 +1866,7 @@ fails with a lock timeout, it rolled back cleanly (nothing changed, trigger stil
 
 #### Acceptance criteria (WP7b)
 
-* All three test commands are green. The verifier passes, and the architect reviews the diff (crypto, migration and DB code
+* All three test commands are green. The review checks pass, and a separate design review covers the diff (crypto, migration and DB code
   need both).
 * On the live DB after deployment: `information_schema.columns` shows `reason_enc`/`decision_note_enc` (`bytea`) and no
   plaintext `reason`/`decision_note` column on either table; `SELECT count(*) FROM grade_change_requests WHERE reason_enc IS NULL`
@@ -1894,7 +1894,7 @@ used with Trivy and record the result.
 
 * `deploy/minio/Dockerfile` (new): `FROM cgr.dev/chainguard/minio:latest-dev@sha256:<digest>`; `USER root`;
   `RUN apk add --no-cache curl && mkdir -p /data /certs/CAs && chown 65532:65532 /data`; `USER 65532`. (The named volume
-  inherits `/data` ownership on first use, the same trick as the backend uploads volume.) Builder check:
+  inherits `/data` ownership on first use, the same trick as the backend uploads volume.) Check:
   `docker run --rm --entrypoint sh securelearn-minio:local -c 'command -v minio curl'`.
 * `deploy/minio/backup-writer-policy.json` (new):
   `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:ListBucket","s3:ListBucketVersions","s3:GetBucketLocation","s3:GetBucketObjectLockConfiguration"],"Resource":["arn:aws:s3:::securelearn-backups"]},{"Effect":"Allow","Action":["s3:PutObject","s3:GetObject","s3:GetObjectVersion","s3:GetObjectRetention"],"Resource":["arn:aws:s3:::securelearn-backups/*"]}]}`.

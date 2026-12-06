@@ -1,11 +1,11 @@
 name: CI
 
 # Every job below must pass before merge: mark the single job "CI gate" as the required status
-# check in the branch protection rule (Settings > Branches > main > Require status checks).
+# check in the branch protection rule (Settings > Branches > main/master > Require status checks).
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, master]
   schedule:
     - cron: "17 3 * * 1"   # weekly: new advisories against unchanged code
 

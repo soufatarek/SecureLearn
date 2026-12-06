@@ -1,6 +1,6 @@
 /**
  * Small shared UI kit (Tailwind v4 utility classes only; no inline styles, CSP-safe).
- * FROZEN (foundation). Builders compose these; feature-specific components live in the feature folder.
+ * FROZEN (foundation). Feature code composes these; feature-specific components live in the feature folder.
  * Accessibility (WCAG 2.2 AA): visible focus rings, labelled controls, role="alert" for errors.
  */
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react'

@@ -2,7 +2,7 @@
 
 Scope: a real GPG-encrypted, signed dump made by the unmodified `deploy/backup/pg-dump-nightly.sh`, restored by the unmodified
 `deploy/backup/restore.sh` in scratch mode, with row counts compared. Runbook: `docs/ops/backup-restore.md`.
-Operator: automated agent. Host: Windows 11, Docker Desktop, Git Bash. Target: Compose project `securelearn-loadtest`
+Operator: project author (scripted). Host: Windows 11, Docker Desktop, Git Bash. Target: Compose project `securelearn-loadtest`
 (Postgres 16, `config.settings.demo`, own `secrets-loadtest` passwords, seeded with the demo data and 500 synthetic students, i.e. the
 data left by load-test run 4). The live project `securelearn` was not touched. Data is synthetic only.
 
